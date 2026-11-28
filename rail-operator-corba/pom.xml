@@ -41,6 +41,13 @@
       <artifactId>jacorb-omgapi</artifactId>
       <version>${jacorb.version}</version>
     </dependency>
+    <!-- JacORB utilise javax.rmi.CORBA.Stub, retiré du JDK depuis Java 11. -->
+    <dependency>
+      <groupId>org.jboss.spec.javax.rmi</groupId>
+      <artifactId>jboss-rmi-api_1.0_spec</artifactId>
+      <version>1.0.6.Final</version>
+      <scope>runtime</scope>
+    </dependency>
     <!-- Compilateur IDL JacORB : utilisé uniquement au build (scope provided) -->
     <dependency>
       <groupId>org.jacorb</groupId>
