@@ -1,0 +1,198 @@
+openapi: 3.0.3
+
+info:
+  title: Mobility Provider API
+  version: 1.0.0
+  description: Common API for rail, air and carsharing providers
+
+paths:
+  /v1/offers:
+    get:
+      operationId: search
+      parameters:
+        - name: origin
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: destination
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: date
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: Available offers
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Offer'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /v1/holds:
+    post:
+      operationId: hold
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HoldRequest'
+      responses:
+        '200':
+          description: Hold created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HoldResponse'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /v1/holds/{holdId}/confirm:
+    post:
+      operationId: confirm
+      parameters:
+        - name: holdId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Booking confirmed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConfirmResponse'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /v1/bookings/{reference}/cancel:
+    post:
+      operationId: cancel
+      parameters:
+        - name: reference
+          in: path
+          required: true
+          description: holdId or bookingRef
+          schema:
+            type: string
+      responses:
+        '204':
+          description: Cancelled or already cancelled
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+components:
+  responses:
+    Conflict:
+      description: Resource not available
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    Unavailable:
+      description: Provider unreachable
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+  schemas:
+    TransportMode:
+      type: string
+      enum: [RAIL, AIR, CAR]
+
+    Offer:
+      type: object
+      required:
+        - offerId
+        - mode
+        - providerRef
+        - origin
+        - destination
+        - departure
+        - priceMinor
+        - currency
+        - available
+      properties:
+        offerId:
+          type: string
+        mode:
+          $ref: '#/components/schemas/TransportMode'
+        providerRef:
+          type: string
+        origin:
+          type: string
+        destination:
+          type: string
+        departure:
+          type: string
+          format: date-time
+        arrival:
+          type: string
+          format: date-time
+          nullable: true
+        priceMinor:
+          type: integer
+          format: int64
+          minimum: 0
+        currency:
+          type: string
+          enum: [MAD]
+        available:
+          type: integer
+          minimum: 0
+
+    HoldRequest:
+      type: object
+      required: [offerId, quantity]
+      properties:
+        offerId:
+          type: string
+        quantity:
+          type: integer
+          minimum: 1
+
+    HoldResponse:
+      type: object
+      required: [holdId]
+      properties:
+        holdId:
+          type: string
+
+    ConfirmResponse:
+      type: object
+      required: [bookingRef]
+      properties:
+        bookingRef:
+          type: string
+
+    ErrorResponse:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
