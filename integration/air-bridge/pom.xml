@@ -40,4 +40,36 @@
         </dependency>
     </dependencies>
 
+  <build>
+    <plugins>
+
+      <!-- Génération des classes JAXB à partir du XSD -->
+      <plugin>
+        <groupId>org.codehaus.mojo</groupId>
+        <artifactId>jaxb2-maven-plugin</artifactId>
+        <version>3.1.0</version>
+        <executions>
+          <execution>
+            <id>xjc-air</id>
+            <phase>generate-sources</phase>
+            <goals><goal>xjc</goal></goals>
+          </execution>
+        </executions>
+        <configuration>
+          <sources>
+            <source>src/main/resources/soap/air.xsd</source>
+          </sources>
+          <packageName>ma.mobility.airbridge.soap</packageName>
+          <clearOutputDir>false</clearOutputDir>
+        </configuration>
+      </plugin>
+
+      <!-- Jar exécutable Spring Boot -->
+      <plugin>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-maven-plugin</artifactId>
+      </plugin>
+
+    </plugins>
+  </build>
 </project>

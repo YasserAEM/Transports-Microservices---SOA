@@ -1,0 +1,71 @@
+package ma.mobility.airbridge;
+
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
+import java.util.List;
+import ma.mobility.canonical.ConfirmResponse;
+import ma.mobility.canonical.HoldRequest;
+import ma.mobility.canonical.HoldResponse;
+import ma.mobility.canonical.MobilityProvider;
+import ma.mobility.canonical.Offer;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+@RequestMapping("/v1")
+class AirController {
+    private final MobilityProvider provider;
+
+    AirController(MobilityProvider provider) {
+        this.provider = provider;
+    }
+
+    @GetMapping("/offers")
+    List<Offer> search(@RequestParam String origin, @RequestParam String destination,
+                       @RequestParam String date) {
+        requireText(origin, "origin");
+        requireText(destination, "destination");
+        if (!date.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}")) {
+            throw new IllegalArgumentException("Expected date in YYYY-MM-DD format");
+        }
+        try {
+            LocalDate.parse(date);
+        } catch (DateTimeParseException exception) {
+            throw new IllegalArgumentException("Invalid calendar date", exception);
+        }
+        return provider.search(origin, destination, date);
+    }
+
+    @PostMapping("/holds")
+    HoldResponse hold(@RequestHeader("Idempotency-Key") String key, @RequestBody HoldRequest request) {
+        requireText(key, "Idempotency-Key");
+        return new HoldResponse(provider.hold(request.offerId(), request.quantity()));
+    }
+
+    @PostMapping("/holds/{holdId}/confirm")
+    ConfirmResponse confirm(@PathVariable String holdId) {
+        requireText(holdId, "holdId");
+        return new ConfirmResponse(provider.confirm(holdId));
+    }
+
+    @PostMapping("/bookings/{reference}/cancel")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void cancel(@PathVariable String reference) {
+        requireText(reference, "reference");
+        provider.cancel(reference);
+    }
+
+    private static void requireText(String value, String field) {
+        if (value.isBlank()) {
+            throw new IllegalArgumentException(field + " must not be blank");
+        }
+    }
+}

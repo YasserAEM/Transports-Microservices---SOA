@@ -1,0 +1,7 @@
+**
+!pom.xml
+!integration/air-bridge/pom.xml
+!integration/canonical-model/pom.xml
+!integration/canonical-model/src/**
+!integration/rail-bridge/pom.xml
+!integration/air-bridge/src/**

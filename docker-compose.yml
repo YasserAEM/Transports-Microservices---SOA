@@ -47,6 +47,15 @@ services:
     volumes:
       - ./ior:/ior:ro
 
+  air-bridge:
+    build:
+      context: .
+      dockerfile: integration/air-bridge/Dockerfile
+    environment:
+      AIR_SOAP_URL: http://air:8080/ws
+    ports:
+      - "8083:8080"
+
 networks:
   default:
     name: mobilite-net
