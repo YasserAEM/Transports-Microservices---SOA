@@ -35,6 +35,8 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/Offer'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '503':
           $ref: '#/components/responses/Unavailable'
 
@@ -62,6 +64,8 @@ paths:
                 $ref: '#/components/schemas/HoldResponse'
         '409':
           $ref: '#/components/responses/Conflict'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '503':
           $ref: '#/components/responses/Unavailable'
 
@@ -83,6 +87,8 @@ paths:
                 $ref: '#/components/schemas/ConfirmResponse'
         '409':
           $ref: '#/components/responses/Conflict'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '503':
           $ref: '#/components/responses/Unavailable'
 
@@ -99,11 +105,23 @@ paths:
       responses:
         '204':
           description: Cancelled or already cancelled
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '503':
           $ref: '#/components/responses/Unavailable'
 
 components:
   responses:
+    BadRequest:
+      description: Invalid request
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: INVALID_REQUEST
+            message: Invalid request parameters or body
+
     Conflict:
       description: Resource not available
       content:

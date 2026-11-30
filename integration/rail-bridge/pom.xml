@@ -12,7 +12,18 @@
 
     <artifactId>rail-bridge</artifactId>
 
+    <properties>
+        <idl.out>${project.build.directory}/generated-sources/idl</idl.out>
+    </properties>
+
     <dependencies>
+        <dependency>
+            <groupId>org.jacorb</groupId>
+            <artifactId>jacorb-idl-compiler</artifactId>
+            <version>${jacorb.version}</version>
+            <scope>provided</scope>
+        </dependency>
+
         <dependency>
             <groupId>ma.mobility</groupId>
             <artifactId>canonical-model</artifactId>
@@ -48,5 +59,85 @@
             <scope>test</scope>
         </dependency>
     </dependencies>
+
+    <build>
+      <plugins>
+        <!-- 0. Création du dossier de sortie des sources générées -->
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-antrun-plugin</artifactId>
+          <version>3.1.0</version>
+          <executions>
+            <execution>
+              <id>mkdir-idl-out</id>
+              <phase>generate-sources</phase>
+              <goals><goal>run</goal></goals>
+              <configuration>
+                <target><mkdir dir="${idl.out}"/></target>
+              </configuration>
+            </execution>
+          </executions>
+        </plugin>
+
+        <!-- 1. Génération des stubs/skeletons à partir de l'IDL.
+             Exécuté dans un PROCESSUS SÉPARÉ (exec:exec) : le compilateur IDL
+             de JacORB appelle System.exit(), ce qui tuerait la JVM Maven si on
+             utilisait exec:java. -->
+        <plugin>
+          <groupId>org.codehaus.mojo</groupId>
+          <artifactId>exec-maven-plugin</artifactId>
+          <version>3.1.0</version>
+          <executions>
+            <execution>
+              <id>idl-compile</id>
+              <phase>generate-sources</phase>
+              <goals><goal>exec</goal></goals>
+              <configuration>
+                <executable>java</executable>
+                <classpathScope>compile</classpathScope>
+                <arguments>
+                  <argument>-classpath</argument>
+                  <classpath/>
+                  <argument>org.jacorb.idl.parser</argument>
+                  <argument>-d</argument>
+                  <argument>${idl.out}</argument>
+                  <argument>${project.basedir}/src/main/idl/rail.idl</argument>
+                </arguments>
+              </configuration>
+            </execution>
+          </executions>
+        </plugin>
+
+        <!-- 2. Déclaration du dossier généré comme racine de sources -->
+        <plugin>
+          <groupId>org.codehaus.mojo</groupId>
+          <artifactId>build-helper-maven-plugin</artifactId>
+          <version>3.6.0</version>
+          <executions>
+            <execution>
+              <id>add-idl-sources</id>
+              <phase>generate-sources</phase>
+              <goals><goal>add-source</goal></goals>
+              <configuration>
+                <sources><source>${idl.out}</source></sources>
+              </configuration>
+            </execution>
+          </executions>
+        </plugin>
+
+        <plugin>
+          <groupId>org.springframework.boot</groupId>
+          <artifactId>spring-boot-maven-plugin</artifactId>
+          <configuration>
+            <excludes>
+              <exclude>
+                <groupId>org.jacorb</groupId>
+                <artifactId>jacorb-idl-compiler</artifactId>
+              </exclude>
+            </excludes>
+          </configuration>
+        </plugin>
+      </plugins>
+    </build>
 
 </project>
