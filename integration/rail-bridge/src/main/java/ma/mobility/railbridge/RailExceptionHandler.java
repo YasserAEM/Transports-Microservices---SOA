@@ -1,8 +1,11 @@
 package ma.mobility.railbridge;
 
 import ma.mobility.canonical.ErrorResponse;
+import ma.mobility.idempotency.BusinessRejection;
+import ma.mobility.idempotency.JournalException;
 import org.omg.CORBA.SystemException;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.ServletRequestBindingException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -11,9 +14,15 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 @RestControllerAdvice
 class RailExceptionHandler {
-    @ExceptionHandler(RailNotAvailableException.class)
+    @ExceptionHandler(JournalException.class)
+    ResponseEntity<ErrorResponse> journalError(JournalException error) {
+        return ResponseEntity.status(error.status())
+            .body(new ErrorResponse(error.code(), error.getMessage()));
+    }
+
+    @ExceptionHandler(BusinessRejection.class)
     @ResponseStatus(HttpStatus.CONFLICT)
-    ErrorResponse conflict(RailNotAvailableException exception) {
+    ErrorResponse conflict(BusinessRejection exception) {
         return new ErrorResponse("NOT_AVAILABLE", exception.getMessage());
     }
 

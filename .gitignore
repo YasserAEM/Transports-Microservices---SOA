@@ -12,3 +12,5 @@ ior/*.ior
 .settings/
 .project
 .classpath
+*.mv.db
+*.trace.db

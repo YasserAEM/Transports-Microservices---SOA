@@ -15,6 +15,11 @@
     <dependencies>
         <dependency>
             <groupId>ma.mobility</groupId>
+            <artifactId>bridge-idempotency</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>ma.mobility</groupId>
             <artifactId>canonical-model</artifactId>
         </dependency>
 

@@ -11,9 +11,49 @@ exposées avec le décalage UTC de la date du trajet. La recherche accepte une
 date calendaire `AAAA-MM-JJ`. Le bridge renvoie les erreurs de saisie en HTTP 400
 avec le schéma `ErrorResponse` et le code `INVALID_REQUEST`, conformément à OpenAPI.
 
-`Idempotency-Key` est obligatoire pour créer un hold. La garantie d’idempotence
-des holds reste à implémenter. Rejouer la même clé peut créer un nouveau hold.
-L’annulation est idempotente via le serveur rail.
+## Journal des opérations
+
+Une instance du bridge possède une base H2 embarquée. En local, le fichier est
+`./data/rail.mv.db`. Compose configure `SPRING_DATASOURCE_URL` et monte le
+volume nommé `rail-requests` sous `/data`. Les commits H2 utilisent
+`WRITE_DELAY=0`. Conserver le volume lors des recréations.
+
+La table `processed_requests` porte un identifiant interne et une contrainte
+unique sur `(operation, request_key)`. Pour HOLD, la clé est l’en-tête obligatoire
+et les paramètres normalisés sont la quantité entière, un deux-points puis
+l’offerId exact. Pour CONFIRM, la clé et le paramètre sont le holdId. L’en-tête
+facultatif est conservé dans `caller_key` au premier appel. La table contient
+aussi `state`, `result_ref`, `rejection_reason`, `created_at` et `updated_at`.
+
+Le bridge valide la saisie, insère et valide une ligne IN_PROGRESS, puis appelle
+le partenaire hors transaction. Il valide SUCCEEDED avec la référence avant
+le HTTP 200. Un rejeu renvoie la référence historique, même après expiration ou
+annulation. Une nouvelle clé de hold déclenche une opération distincte.
+L’annulation appelle toujours le partenaire avec le holdId ou le bookingRef.
+
+| HTTP | Code ErrorResponse | Action pour la saga |
+|---|---|---|
+| 400 | INVALID_REQUEST | Corriger la saisie. |
+| 409 | NOT_AVAILABLE | Refus métier certain, mémorisé en REJECTED. Compenser les étapes déjà exécutées. |
+| 409 | IDEMPOTENCY_CONFLICT | Vérifier la clé et le contenu du hold avant de poursuivre. |
+| 409 | REQUEST_IN_PROGRESS | Attendre puis interroger avec la même identité et les mêmes paramètres. |
+| 503 | JOURNAL_UNAVAILABLE | Accès au journal impossible avant envoi par cette tentative. Reprendre avec la même identité. |
+| 503 | OUTCOME_UNCERTAIN | Suspendre la saga et rapprocher l’opération avec le partenaire. Changer de clé risque de créer un doublon. |
+| 503 | PROVIDER_UNAVAILABLE | Recherche ou annulation indisponible. Rejouer l’annulation avec la même référence. |
+
+Un timeout, une réponse inexploitable ou une panne entre exécution distante et
+commit local peuvent laisser une opération appliquée sans référence connue.
+Le bridge mémorise UNCERTAIN si la base est accessible. Si l’écriture finale
+échoue, la ligne initiale peut rester IN_PROGRESS. Au redémarrage, toutes les
+lignes IN_PROGRESS deviennent UNCERTAIN avant de servir les requêtes. Cela
+couvre aussi une panne avant l’envoi. Aucun de ces états ne déclenche de
+nouvel appel automatique. Sans clé native ni transaction distribuée, une
+exécution exactement une fois est impossible à garantir.
+
+Le futur orchestrateur doit conserver ses clés et références. Un HTTP 200
+rejoué décrit le résultat de l’opération initiale et ne prolonge pas le hold.
+La conservation du journal est sans expiration. Supprimer le volume efface
+l’historique et les garanties associées.
 
 ## Vérification HTTP
 
@@ -23,13 +63,14 @@ et conserve une référence à annuler si une étape échoue après une réserva
 ```bash
 set -euo pipefail
 base=http://localhost:8082/v1
+run=$(cat /proc/sys/kernel/random/uuid)
 search() {
   curl -fsS -G "$base/offers" \
     --data-urlencode origin=Casablanca --data-urlencode destination=Rabat \
     --data-urlencode date=2026-11-15
 }
 hold() {
-  curl -fsS -H "Idempotency-Key: rail-smoke-$$-$1" \
+  curl -fsS -H "Idempotency-Key: rail-smoke-$run-$1" \
     -H 'Content-Type: application/json' \
     --data "$(jq -nc --arg id "$offer" '{offerId:$id,quantity:1}')" "$base/holds"
 }
@@ -50,8 +91,10 @@ jq -e '.[0] | .mode == "RAIL" and .currency == "MAD" and
   (.departure | test("T[0-9:]+(Z|[+-][0-9]{2}:[0-9]{2})$"))' <<<"$offers"
 
 ref=$(hold 1 | jq -er .holdId)
+test "$(hold 1 | jq -er .holdId)" = "$ref"
 printf 'Maintien %s\n' "$ref"
 booking=$(curl -fsS -X POST "$base/holds/$ref/confirm" | jq -er .bookingRef)
+test "$(curl -fsS -X POST -H "Idempotency-Key: $run-confirm" "$base/holds/$ref/confirm" | jq -er .bookingRef)" = "$booking"
 ref=$booking
 printf 'Réservation %s\n' "$ref"
 cancel "$ref"
@@ -62,7 +105,7 @@ ref=$(hold 2 | jq -er .holdId)
 cancel "$ref"
 ref=
 
-response=$(curl -sS -w '\n%{http_code}' -H "Idempotency-Key: rail-smoke-$$-excess" \
+response=$(curl -sS -w '\n%{http_code}' -H "Idempotency-Key: rail-smoke-$run-excess" \
   -H 'Content-Type: application/json' \
   --data "$(jq -nc --arg id "$offer" --argjson qty "$((available + 1))" \
     '{offerId:$id,quantity:$qty}')" "$base/holds")
@@ -75,3 +118,13 @@ jq -e '.code == "NOT_AVAILABLE" and (.message | type == "string")' <<<"$body"
 search | jq -e --arg id "$offer" --argjson count "$available" \
   'any(.[]; .offerId == $id and .available == $count)'
 ```
+
+Pour vérifier également huit appels concurrents, le stock et la persistance
+après recréation du seul bridge, depuis la racine du dépôt de démonstration :
+
+```bash
+python3 integration/tests/verify-idempotency.py rail --outage
+```
+
+L’option `--outage` suspend brièvement le conteneur rail, vérifie le HTTP 503
+sur cancel, puis reprend le partenaire.

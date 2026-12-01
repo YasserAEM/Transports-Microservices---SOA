@@ -39,10 +39,7 @@ class AirProvider implements MobilityProvider {
     }
 
     public String hold(String offerId, int quantity) {
-        if (offerId == null || !offerId.startsWith(PREFIX)
-                || offerId.substring(PREFIX.length()).isBlank() || quantity < 1) {
-            throw new IllegalArgumentException("Expected an AIR: offerId and positive quantity");
-        }
+        validateHold(offerId, quantity);
         return client.hold(offerId.substring(PREFIX.length()), quantity);
     }
 
@@ -52,5 +49,12 @@ class AirProvider implements MobilityProvider {
 
     public void cancel(String reference) {
         client.cancel(reference);
+    }
+
+    static void validateHold(String offerId, int quantity) {
+        if (offerId == null || !offerId.startsWith(PREFIX)
+                || offerId.substring(PREFIX.length()).isBlank() || quantity < 1) {
+            throw new IllegalArgumentException("Expected an AIR: offerId and positive quantity");
+        }
     }
 }

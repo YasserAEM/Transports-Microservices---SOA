@@ -43,12 +43,19 @@ paths:
   /v1/holds:
     post:
       operationId: hold
+      description: |
+        Per bridge, the first valid request commits a claim before calling the provider.
+        Replaying its key with the same offerId and integer quantity returns the stored holdId,
+        even after expiry, cancellation or bridge restart. A different key starts a new hold.
+        Changing parameters for a claimed key produces IDEMPOTENCY_CONFLICT.
       parameters:
         - name: Idempotency-Key
           in: header
           required: true
           schema:
             type: string
+            minLength: 1
+            pattern: '\S'
       requestBody:
         required: true
         content:
@@ -67,12 +74,22 @@ paths:
         '400':
           $ref: '#/components/responses/BadRequest'
         '503':
-          $ref: '#/components/responses/Unavailable'
+          $ref: '#/components/responses/MutationUnavailable'
 
   /v1/holds/{holdId}/confirm:
     post:
       operationId: confirm
+      description: |
+        The holdId identifies the operation. Replays return the stored bookingRef even
+        when the optional caller key changes. A concurrent confirmation can return
+        REQUEST_IN_PROGRESS. An interrupted confirmation can return OUTCOME_UNCERTAIN.
       parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Caller correlation key recorded on the first confirmation.
+          schema:
+            type: string
         - name: holdId
           in: path
           required: true
@@ -90,7 +107,7 @@ paths:
         '400':
           $ref: '#/components/responses/BadRequest'
         '503':
-          $ref: '#/components/responses/Unavailable'
+          $ref: '#/components/responses/MutationUnavailable'
 
   /v1/bookings/{reference}/cancel:
     post:
@@ -123,14 +140,30 @@ components:
             message: Invalid request parameters or body
 
     Conflict:
-      description: Resource not available
+      description: |
+        NOT_AVAILABLE is a definite business rejection retained for this operation.
+        REQUEST_IN_PROGRESS means another call owns this identity. Poll with the same
+        identity and parameters after a delay. IDEMPOTENCY_CONFLICT applies to hold
+        only and means the same key was used for different parameters.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    MutationUnavailable:
+      description: |
+        OUTCOME_UNCERTAIN means the partner may have executed the call. The bridge
+        never automatically dispatches it again. Reconcile with the partner before
+        starting another operation. A crash between remote execution and local commit
+        prevents any exactly-once guarantee. JOURNAL_UNAVAILABLE means this attempt
+        could not access its claim. Retry only with the original identity and parameters.
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
 
     Unavailable:
-      description: Provider unreachable
+      description: PROVIDER_UNAVAILABLE. Search and native cancel can be retried.
       content:
         application/json:
           schema:

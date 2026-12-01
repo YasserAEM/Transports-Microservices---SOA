@@ -10,12 +10,14 @@ import ma.mobility.canonical.MobilityProvider;
 import org.junit.jupiter.api.Test;
 import org.omg.CORBA.COMM_FAILURE;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
-@WebMvcTest(RailController.class)
+@SpringBootTest(properties = "spring.datasource.url=jdbc:h2:mem:rail")
+@AutoConfigureMockMvc
 class RailControllerTest {
     @Autowired
     private MockMvc mvc;
@@ -48,6 +50,7 @@ class RailControllerTest {
             .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         mvc.perform(search("2026-11-15T07:30:00+01:00")).andExpect(status().isBadRequest());
         mvc.perform(hold()).andExpect(status().isBadRequest());
+        mvc.perform(hold().header("Idempotency-Key", "  ")).andExpect(status().isBadRequest());
         mvc.perform(post("/v1/holds").header("Idempotency-Key", "key").contentType("application/json")
                 .content("{\"offerId\":\"RAIL:trip\",\"quantity\":1.5}"))
             .andExpect(status().isBadRequest());
@@ -59,13 +62,28 @@ class RailControllerTest {
         when(provider.hold("RAIL:trip", 1)).thenThrow(new RailNotAvailableException("No seats"));
         when(provider.search("Casablanca", "Rabat", "2026-11-15")).thenThrow(new COMM_FAILURE());
 
-        mvc.perform(hold().header("Idempotency-Key", "key"))
+        mvc.perform(hold().header("Idempotency-Key", "refused"))
             .andExpect(status().isConflict())
             .andExpect(jsonPath("$.code").value("NOT_AVAILABLE"))
             .andExpect(jsonPath("$.message").value("No seats"));
         mvc.perform(search("2026-11-15")).andExpect(status().isServiceUnavailable())
             .andExpect(jsonPath("$.code").value("PROVIDER_UNAVAILABLE"))
             .andExpect(jsonPath("$.message").isString());
+    }
+
+    @Test
+    void repeatedTimeoutReturnsUncertainWithoutDispatchAndCancelReportsOutage() throws Exception {
+        when(provider.confirm("lost")).thenThrow(new COMM_FAILURE());
+        doThrow(new COMM_FAILURE()).when(provider).cancel("unreachable");
+        for (String callerKey : List.of("first", "repeat")) {
+            mvc.perform(post("/v1/holds/lost/confirm").header("Idempotency-Key", callerKey))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("OUTCOME_UNCERTAIN"));
+        }
+        verify(provider).confirm("lost");
+        mvc.perform(post("/v1/bookings/unreachable/cancel"))
+            .andExpect(status().isServiceUnavailable())
+            .andExpect(jsonPath("$.code").value("PROVIDER_UNAVAILABLE"));
     }
 
     private static MockHttpServletRequestBuilder search(String date) {

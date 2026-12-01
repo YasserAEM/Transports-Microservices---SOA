@@ -1,21 +1,30 @@
 package ma.mobility.airbridge;
 
-import ma.mobility.canonical.ErrorResponse;
-import org.springframework.ws.WebServiceException;
-import org.springframework.oxm.XmlMappingException;
 import java.time.DateTimeException;
+import ma.mobility.canonical.ErrorResponse;
+import ma.mobility.idempotency.BusinessRejection;
+import ma.mobility.idempotency.JournalException;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.oxm.XmlMappingException;
 import org.springframework.web.bind.ServletRequestBindingException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.ws.WebServiceException;
 
 @RestControllerAdvice
 class AirExceptionHandler {
-    @ExceptionHandler(AirNotAvailableException.class)
+    @ExceptionHandler(JournalException.class)
+    ResponseEntity<ErrorResponse> journalError(JournalException error) {
+        return ResponseEntity.status(error.status())
+            .body(new ErrorResponse(error.code(), error.getMessage()));
+    }
+
+    @ExceptionHandler(BusinessRejection.class)
     @ResponseStatus(HttpStatus.CONFLICT)
-    ErrorResponse conflict(AirNotAvailableException exception) {
+    ErrorResponse conflict(BusinessRejection exception) {
         return new ErrorResponse("NOT_AVAILABLE", exception.getMessage());
     }
 

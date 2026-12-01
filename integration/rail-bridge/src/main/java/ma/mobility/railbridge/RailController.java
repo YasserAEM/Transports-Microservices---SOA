@@ -8,6 +8,7 @@ import ma.mobility.canonical.HoldRequest;
 import ma.mobility.canonical.HoldResponse;
 import ma.mobility.canonical.MobilityProvider;
 import ma.mobility.canonical.Offer;
+import ma.mobility.idempotency.RequestJournal;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -24,8 +25,11 @@ import org.springframework.web.bind.annotation.RestController;
 class RailController {
     private final MobilityProvider provider;
 
-    RailController(MobilityProvider provider) {
+    private final RequestJournal journal;
+
+    RailController(MobilityProvider provider, RequestJournal journal) {
         this.provider = provider;
+        this.journal = journal;
     }
 
     @GetMapping("/offers")
@@ -47,13 +51,16 @@ class RailController {
     @PostMapping("/holds")
     HoldResponse hold(@RequestHeader("Idempotency-Key") String key, @RequestBody HoldRequest request) {
         requireText(key, "Idempotency-Key");
-        return new HoldResponse(provider.hold(request.offerId(), request.quantity()));
+        RailProvider.validateHold(request.offerId(), request.quantity());
+        return new HoldResponse(journal.hold(key, request.offerId(), request.quantity(),
+            () -> provider.hold(request.offerId(), request.quantity())));
     }
 
     @PostMapping("/holds/{holdId}/confirm")
-    ConfirmResponse confirm(@PathVariable String holdId) {
+    ConfirmResponse confirm(@PathVariable String holdId,
+                            @RequestHeader(value = "Idempotency-Key", required = false) String key) {
         requireText(holdId, "holdId");
-        return new ConfirmResponse(provider.confirm(holdId));
+        return new ConfirmResponse(journal.confirm(holdId, key, () -> provider.confirm(holdId)));
     }
 
     @PostMapping("/bookings/{reference}/cancel")

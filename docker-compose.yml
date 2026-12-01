@@ -41,20 +41,29 @@ services:
     depends_on:
       - rail
     environment:
+      SPRING_DATASOURCE_URL: "jdbc:h2:file:/data/rail;WRITE_DELAY=0"
       RAIL_IOR_FILE: /ior/RailBooking.ior
     ports:
       - "8082:8080"
     volumes:
       - ./ior:/ior:ro
+      - rail-requests:/data
 
   air-bridge:
     build:
       context: .
       dockerfile: integration/air-bridge/Dockerfile
     environment:
+      SPRING_DATASOURCE_URL: "jdbc:h2:file:/data/air;WRITE_DELAY=0"
       AIR_SOAP_URL: http://air:8080/ws
     ports:
       - "8083:8080"
+    volumes:
+      - air-requests:/data
+
+volumes:
+  rail-requests:
+  air-requests:
 
 networks:
   default:

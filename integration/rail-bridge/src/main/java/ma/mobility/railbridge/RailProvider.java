@@ -31,10 +31,7 @@ class RailProvider implements MobilityProvider {
 
     @Override
     public String hold(String offerId, int quantity) {
-        if (offerId == null || !offerId.startsWith(OFFER_PREFIX)
-                || offerId.substring(OFFER_PREFIX.length()).isBlank() || quantity < 1) {
-            throw new IllegalArgumentException("Expected a RAIL: offerId and quantity of at least 1");
-        }
+        validateHold(offerId, quantity);
         try {
             return client.booking().hold(offerId.substring(OFFER_PREFIX.length()), quantity);
         } catch (NotAvailable exception) {
@@ -66,5 +63,12 @@ class RailProvider implements MobilityProvider {
     private static String withOffset(String timestamp) {
         return LocalDateTime.parse(timestamp).atZone(RAIL_ZONE)
             .format(DateTimeFormatter.ISO_OFFSET_DATE_TIME);
+    }
+
+    static void validateHold(String offerId, int quantity) {
+        if (offerId == null || !offerId.startsWith(OFFER_PREFIX)
+                || offerId.substring(OFFER_PREFIX.length()).isBlank() || quantity < 1) {
+            throw new IllegalArgumentException("Expected a RAIL: offerId and quantity of at least 1");
+        }
     }
 }

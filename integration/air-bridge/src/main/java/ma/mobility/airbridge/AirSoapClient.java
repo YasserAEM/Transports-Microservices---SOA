@@ -1,11 +1,14 @@
 package ma.mobility.airbridge;
 
+import java.io.IOException;
+import java.net.HttpURLConnection;
 import java.time.Duration;
 import java.util.List;
 import ma.mobility.airbridge.soap.*;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.oxm.jaxb.Jaxb2Marshaller;
 import org.springframework.stereotype.Component;
+import org.springframework.ws.client.WebServiceIOException;
 import org.springframework.ws.client.core.WebServiceTemplate;
 import org.springframework.ws.soap.client.SoapFaultClientException;
 import org.springframework.ws.transport.http.HttpUrlConnectionMessageSender;
@@ -19,7 +22,15 @@ class AirSoapClient {
         marshaller.setContextPath("ma.mobility.airbridge.soap");
         template = new WebServiceTemplate(marshaller);
         template.setDefaultUri(url);
-        HttpUrlConnectionMessageSender sender = new HttpUrlConnectionMessageSender();
+        HttpUrlConnectionMessageSender sender = new HttpUrlConnectionMessageSender() {
+            @Override
+            protected void prepareConnection(HttpURLConnection connection) throws IOException {
+                super.prepareConnection(connection);
+                // Streaming prevents HttpURLConnection from resending a buffered POST on disconnect.
+                connection.setChunkedStreamingMode(8192);
+                connection.setInstanceFollowRedirects(false);
+            }
+        };
         sender.setConnectionTimeout(Duration.ofSeconds(3));
         sender.setReadTimeout(Duration.ofSeconds(5));
         template.setMessageSender(sender);
@@ -57,7 +68,10 @@ class AirSoapClient {
     void cancel(String reference) {
         CancelFlightRequest request = new CancelFlightRequest();
         request.setReference(reference);
-        template.marshalSendAndReceive(request);
+        if (!(template.marshalSendAndReceive(request) instanceof CancelFlightResponse response)
+                || response.getStatus() == null || response.getStatus().isBlank()) {
+            throw new WebServiceIOException("Missing cancellation status");
+        }
     }
 
     private static RuntimeException classify(SoapFaultClientException fault, String... prefixes) {
