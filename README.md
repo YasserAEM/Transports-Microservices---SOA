@@ -7,12 +7,12 @@ Encadrement : *Pr. Mahmoud NASSAR*
 
 Ce dépôt contient les **deux systèmes partenaires « legacy »** que vous devez
 intégrer. Ils sont **fournis, fonctionnels et non modifiables** : vous ne disposez
-que de leurs contrats publiés (IDL et XSD/WSDL). Tout le reste — microservices
-internes, bridges de protocole, modèle canonique, orchestration de saga, API
-Gateway — est à construire par vous.
+que de leurs contrats publiés (IDL et XSD/WSDL). Les deux bridges REST de la phase A
+utilisent le modèle canonique, un journal d’idempotence H2 et le traçage distribué.
+La gateway, la saga et les microservices métier sont prévus dans les phases suivantes.
 
 ```
-                 À CONSTRUIRE (vous)              FOURNI (ce dépôt)
+                 SERVICES PRÉVUS       PHASE A      PARTENAIRES FOURNIS
    client ──▶ API Gateway / BFF ──▶ bridges ──▶ ┌───────────────────────────┐
                                                  │ rail  : CORBA  (port 1050)│
                                                  │ air   : SOAP   (port 8081)│
@@ -27,7 +27,7 @@ Gateway — est à construire par vous.
 | `air-partner-soap/`    | Partenaire aérien, service **SOAP** (Spring WS)  | fourni |
 | `docs/`                | Démarrage, contrats détaillés, sémantique de la saga | — |
 | `ior/`                 | Reçoit l'IOR du serveur ferroviaire au démarrage | runtime |
-| `docker-compose.yml`   | Démarre les deux systèmes | fourni |
+| `docker-compose.yml`   | Démarre les partenaires, les bridges REST et Jaeger | phase A |
 | `verify.sh`            | Vérifie que le kit tourne (sans appel métier) | fourni |
 
 ## Prérequis
@@ -81,3 +81,5 @@ idempotence, erreurs) sont décrits dans **`docs/02-contrats.md`** et
 Figé et volontairement petit (voir `docs/02-contrats.md`). Un vol est
 délibérément quasi complet (`AIR-CMN-MAD-1800`, 3 places) pour vous permettre de
 provoquer un échec et de tester la **compensation** de votre saga.
+
+Les bridges exposent Provider v1 sur les ports 8082 (rail) et 8083 (air). Jaeger permet de suivre leurs appels sur <http://localhost:16686>. [Générer une trace et retrouver les logs associés](docs/observability.md)

@@ -8,7 +8,23 @@
 #
 #  Encadrement : Pr. Mahmoud NASSAR
 # =====================================================================
+x-otel: &otel
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+  OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+  OTEL_TRACES_EXPORTER: otlp
+  OTEL_METRICS_EXPORTER: none
+  OTEL_LOGS_EXPORTER: none
+  OTEL_TRACES_SAMPLER: always_on
+  OTEL_PROPAGATORS: tracecontext,baggage
+
 services:
+  jaeger:
+    image: jaegertracing/jaeger:2.16.0
+    command: ["--config=/etc/jaeger-demo.yaml"]
+    volumes:
+      - ./integration/jaeger.yaml:/etc/jaeger-demo.yaml:ro
+    ports:
+      - "127.0.0.1:16686:16686"
 
   # --- Opérateur ferroviaire : serveur CORBA (JacORB) ---
   rail:
@@ -41,6 +57,8 @@ services:
     depends_on:
       - rail
     environment:
+      <<: *otel
+      OTEL_SERVICE_NAME: rail-bridge
       SPRING_DATASOURCE_URL: "jdbc:h2:file:/data/rail;WRITE_DELAY=0"
       RAIL_IOR_FILE: /ior/RailBooking.ior
     ports:
@@ -54,6 +72,8 @@ services:
       context: .
       dockerfile: integration/air-bridge/Dockerfile
     environment:
+      <<: *otel
+      OTEL_SERVICE_NAME: air-bridge
       SPRING_DATASOURCE_URL: "jdbc:h2:file:/data/air;WRITE_DELAY=0"
       AIR_SOAP_URL: http://air:8080/ws
     ports:

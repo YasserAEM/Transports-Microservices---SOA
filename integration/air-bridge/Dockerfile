@@ -7,10 +7,12 @@ COPY integration/canonical-model/pom.xml integration/canonical-model/pom.xml
 COPY integration/rail-bridge/pom.xml integration/rail-bridge/pom.xml
 COPY integration/canonical-model/src integration/canonical-model/src
 COPY integration/air-bridge/src integration/air-bridge/src
-RUN mvn -B -pl integration/air-bridge -am -DskipTests package
+RUN --mount=type=cache,id=mobilite-maven,target=/root/.m2/repository,sharing=locked mvn -B -pl integration/air-bridge -am -DskipTests package
 
 FROM eclipse-temurin:17-jre
 WORKDIR /app
+ARG OTEL_AGENT_VERSION=2.22.0
+ADD --checksum=sha256:53b34ae7a9ac9497ac16607fc6c74f10bb3cf818dc241789a067c47b0bdc2ea0 https://repo.maven.apache.org/maven2/io/opentelemetry/javaagent/opentelemetry-javaagent/${OTEL_AGENT_VERSION}/opentelemetry-javaagent-${OTEL_AGENT_VERSION}.jar /app/opentelemetry-javaagent.jar
 COPY --from=build /build/integration/air-bridge/target/air-bridge-*.jar app.jar
 EXPOSE 8080
-ENTRYPOINT ["java", "-jar", "/app/app.jar"]
+ENTRYPOINT ["java", "-javaagent:/app/opentelemetry-javaagent.jar", "-jar", "/app/app.jar"]

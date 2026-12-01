@@ -168,3 +168,7 @@ python3 integration/tests/verify-idempotency.py air --outage
 
 L’option `--outage` suspend brièvement le conteneur air, vérifie le HTTP 503
 sur cancel, puis reprend le partenaire.
+
+## Traces et logs
+
+Dans Jaeger, sélectionner le service `air-bridge`. Le journal H2 et les appels au partenaire apparaissent sous la requête HTTP. [Commandes de validation et corrélation des logs](../../docs/observability.md)

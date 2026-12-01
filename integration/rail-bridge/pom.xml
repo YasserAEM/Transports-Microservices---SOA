@@ -18,6 +18,10 @@
 
     <dependencies>
         <dependency>
+            <groupId>io.opentelemetry</groupId>
+            <artifactId>opentelemetry-api</artifactId>
+        </dependency>
+        <dependency>
             <groupId>ma.mobility</groupId>
             <artifactId>bridge-idempotency</artifactId>
             <version>${project.version}</version>
