@@ -149,13 +149,13 @@ def scenario(name):
 if __name__ == "__main__":
     with urlopen(JAEGER, timeout=5) as ui:
         assert ui.status == 200
-    # Un redémarrage efface les traces en mémoire. Générer les preuves ensuite.
-    compose("stop", "jaeger")
+    # Suspendre le collecteur conserve les traces déjà présentes en mémoire.
+    compose("pause", "jaeger")
     try:
         for bridge in BRIDGES:
             request(bridge, search_path(bridge))
-            print(bridge, "HTTP 200 avec Jaeger arrêté", flush=True)
+            print(bridge, "HTTP 200 avec Jaeger suspendu", flush=True)
     finally:
-        compose("start", "jaeger")
+        compose("unpause", "jaeger")
     for bridge in BRIDGES:
         scenario(bridge)

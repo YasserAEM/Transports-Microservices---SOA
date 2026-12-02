@@ -14,3 +14,11 @@ ior/*.ior
 .classpath
 *.mv.db
 *.trace.db
+
+# Fichiers temporaires des outils et de H2
+*.lock.db
+*.temp.db
+*.tmp
+*.log
+*~
+__pycache__/

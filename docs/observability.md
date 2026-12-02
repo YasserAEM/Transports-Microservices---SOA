@@ -65,6 +65,6 @@ python3 integration/tests/verify-idempotency.py air --outage
 python3 integration/tests/verify-observability.py
 ```
 
-Le dernier scénario arrête puis redémarre Jaeger, ce qui efface les traces antérieures. Il génère ensuite un contexte distinct par requête, compare les spans aux logs et affiche les identifiants consultables. Il teste la recherche, le hold, la confirmation, l’annulation, le rejeu, le refus de stock et la suspension temporaire de chaque partenaire. Les annulations et reprises sont effectuées dans des blocs de nettoyage.
+Le dernier scénario suspend puis reprend Jaeger pour conserver les traces antérieures. Il génère ensuite un contexte distinct par requête, compare les spans aux logs et affiche les identifiants consultables. Il teste la recherche, le hold, la confirmation, l’annulation, le rejeu, le refus de stock et la suspension temporaire de chaque partenaire. Les annulations et reprises sont effectuées dans des blocs de nettoyage.
 
 Les spans manuels mesurent l’appel depuis le bridge. Les partenaires n’exportent aucun span interne. Lors d’un rejeu réussi, le journal lit H2 et répond avant l’entrée dans le client distant. Si Jaeger est indisponible, l’export asynchrone peut perdre des traces. Les routes métier continuent à utiliser les partenaires et le journal.
