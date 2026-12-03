@@ -4,6 +4,7 @@ COPY pom.xml .
 COPY integration/bridge-idempotency integration/bridge-idempotency
 COPY integration/air-bridge/pom.xml integration/air-bridge/pom.xml
 COPY integration/canonical-model/pom.xml integration/canonical-model/pom.xml
+COPY integration/events/pom.xml integration/events/pom.xml
 COPY integration/rail-bridge/pom.xml integration/rail-bridge/pom.xml
 COPY services/carsharing-service/pom.xml services/carsharing-service/pom.xml
 COPY services/pricing-service/pom.xml services/pricing-service/pom.xml

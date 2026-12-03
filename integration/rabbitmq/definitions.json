@@ -1,0 +1,30 @@
+{
+  "rabbit_version": "3.13.0",
+  "users": [
+    {
+      "name": "mobility",
+      "password_hash": "XzqcIUDAmc5nCd1X73Ty1MwNTcj4YNABTI+1IOx3cqozUg0q",
+      "hashing_algorithm": "rabbit_password_hashing_sha256",
+      "tags": ["administrator"]
+    }
+  ],
+  "vhosts": [
+    { "name": "/" }
+  ],
+  "permissions": [
+    { "user": "mobility", "vhost": "/", "configure": ".*", "write": ".*", "read": ".*" }
+  ],
+  "exchanges": [
+    {
+      "name": "mobility.events",
+      "vhost": "/",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    }
+  ],
+  "queues": [],
+  "bindings": []
+}

@@ -27,6 +27,7 @@
 
     <modules>
         <module>integration/canonical-model</module>
+        <module>integration/events</module>
         <module>integration/bridge-idempotency</module>
         <module>integration/rail-bridge</module>
         <module>integration/air-bridge</module>

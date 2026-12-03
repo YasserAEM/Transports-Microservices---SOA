@@ -3,6 +3,7 @@
 !integration/air-bridge/pom.xml
 !integration/rail-bridge/pom.xml
 !integration/canonical-model/pom.xml
+!integration/events/pom.xml
 !integration/canonical-model/src/**
 !integration/bridge-idempotency/pom.xml
 !integration/bridge-idempotency/src/main/**
