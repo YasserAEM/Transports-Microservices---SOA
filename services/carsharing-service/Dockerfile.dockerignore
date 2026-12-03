@@ -7,4 +7,5 @@
 !integration/bridge-idempotency/pom.xml
 !integration/bridge-idempotency/src/main/**
 !services/carsharing-service/pom.xml
+!services/pricing-service/pom.xml
 !services/carsharing-service/src/**

@@ -94,10 +94,24 @@ services:
     volumes:
       - carsharing-data:/data
 
+  pricing-service:
+    build:
+      context: .
+      dockerfile: services/pricing-service/Dockerfile
+    environment:
+      <<: *otel
+      OTEL_SERVICE_NAME: pricing-service
+      SPRING_DATASOURCE_URL: "jdbc:h2:file:/data/pricing;WRITE_DELAY=0"
+    ports:
+      - "8085:8080"
+    volumes:
+      - pricing-data:/data
+
 volumes:
   rail-requests:
   air-requests:
   carsharing-data:
+  pricing-data:
 
 networks:
   default:
