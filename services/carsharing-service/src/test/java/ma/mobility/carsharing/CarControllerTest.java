@@ -8,6 +8,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.jayway.jsonpath.JsonPath;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -38,7 +43,7 @@ class CarControllerTest {
             .andExpect(jsonPath("$[0].currency").value("MAD"))
             .andExpect(jsonPath("$[0].priceMinor").value(12000))
             .andExpect(jsonPath("$[0].available").value(3))
-            .andExpect(jsonPath("$[0].departure").value("2026-11-15T08:00:00+01:00"));
+            .andExpect(jsonPath("$[0].departure").value(expectedDeparture()));
         mvc.perform(search("Casablanca", "Rabat", "2026-11-16"))
             .andExpect(status().isOk()).andExpect(content().json("[]"));
     }
@@ -124,6 +129,13 @@ class CarControllerTest {
                 .contentType("application/json").content("{\"offerId\":\"CAR:V1\",\"quantity\":1.5}"))
             .andExpect(status().isBadRequest());
         assertThat(stock("V1")).isEqualTo(3);
+    }
+
+    /** Même calcul que le service : le décalage dépend des données de fuseaux du JDK. */
+    private static String expectedDeparture() {
+        return ZonedDateTime.of(LocalDate.of(2026, 11, 15), LocalTime.of(8, 0),
+            ZoneId.of("Africa/Casablanca")).toOffsetDateTime()
+            .format(DateTimeFormatter.ISO_OFFSET_DATE_TIME);
     }
 
     private int stock(String vehicleId) {
