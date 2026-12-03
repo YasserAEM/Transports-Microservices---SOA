@@ -9,3 +9,4 @@
 !integration/bridge-idempotency/src/main/**
 !services/carsharing-service/pom.xml
 !services/pricing-service/pom.xml
+!services/booking-service/pom.xml

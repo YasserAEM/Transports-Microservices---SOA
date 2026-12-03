@@ -8,6 +8,7 @@ COPY integration/canonical-model/pom.xml integration/canonical-model/pom.xml
 COPY integration/canonical-model/src integration/canonical-model/src
 COPY services/carsharing-service/pom.xml services/carsharing-service/pom.xml
 COPY services/pricing-service/pom.xml services/pricing-service/pom.xml
+COPY services/booking-service/pom.xml services/booking-service/pom.xml
 COPY services/pricing-service/src services/pricing-service/src
 RUN --mount=type=cache,id=mobilite-maven,target=/root/.m2/repository,sharing=locked mvn -B -pl services/pricing-service -am -DskipTests package
 

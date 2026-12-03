@@ -107,11 +107,25 @@ services:
     volumes:
       - pricing-data:/data
 
+  booking-service:
+    build:
+      context: .
+      dockerfile: services/booking-service/Dockerfile
+    environment:
+      <<: *otel
+      OTEL_SERVICE_NAME: booking-service
+      SPRING_DATASOURCE_URL: "jdbc:h2:file:/data/booking;WRITE_DELAY=0"
+    ports:
+      - "8086:8080"
+    volumes:
+      - booking-data:/data
+
 volumes:
   rail-requests:
   air-requests:
   carsharing-data:
   pricing-data:
+  booking-data:
 
 networks:
   default:
