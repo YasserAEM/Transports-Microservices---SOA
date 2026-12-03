@@ -81,9 +81,23 @@ services:
     volumes:
       - air-requests:/data
 
+  carsharing-service:
+    build:
+      context: .
+      dockerfile: services/carsharing-service/Dockerfile
+    environment:
+      <<: *otel
+      OTEL_SERVICE_NAME: carsharing-service
+      SPRING_DATASOURCE_URL: "jdbc:h2:file:/data/carsharing;WRITE_DELAY=0"
+    ports:
+      - "8084:8080"
+    volumes:
+      - carsharing-data:/data
+
 volumes:
   rail-requests:
   air-requests:
+  carsharing-data:
 
 networks:
   default:

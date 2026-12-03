@@ -7,3 +7,4 @@
 !integration/rail-bridge/src/**
 !integration/bridge-idempotency/pom.xml
 !integration/bridge-idempotency/src/main/**
+!services/carsharing-service/pom.xml
