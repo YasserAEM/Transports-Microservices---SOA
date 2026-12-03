@@ -30,6 +30,7 @@
         <module>integration/bridge-idempotency</module>
         <module>integration/rail-bridge</module>
         <module>integration/air-bridge</module>
+        <module>services/carsharing-service</module>
     </modules>
 
     <dependencyManagement>
