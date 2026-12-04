@@ -2,12 +2,15 @@ package ma.mobility.booking;
 
 import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.jayway.jsonpath.JsonPath;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -16,7 +19,8 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
-@SpringBootTest(properties = "spring.datasource.url=jdbc:h2:mem:booking-controller")
+@SpringBootTest(properties = {"spring.datasource.url=jdbc:h2:mem:booking-controller",
+    "booking.outbox.relay-enabled=false"})
 @AutoConfigureMockMvc
 class DossierControllerTest {
     private static final String LINES = "[{\"mode\":\"RAIL\",\"holdId\":\"H-RAIL-1\",\"bookingRef\":\"BR-RAIL-1\"},"
@@ -27,6 +31,9 @@ class DossierControllerTest {
 
     @Autowired
     private DossierRepository dossiers;
+
+    @Autowired
+    private OutboxRepository outbox;
 
     @Test
     void createsDossierAndReadsItBack() throws Exception {
@@ -98,6 +105,48 @@ class DossierControllerTest {
                 "{\"sagaId\":\"saga-pending\",\"status\":\"PENDING\",\"totalMinor\":100,\"lines\":" + LINES + "}"))
             .andExpect(status().isCreated())
             .andExpect(jsonPath("$.status").value("PENDING"));
+    }
+
+    @Test
+    void aConfirmedDossierRecordsOneBookingConfirmedEvent() throws Exception {
+        MvcResult created = mvc.perform(dossier("saga-event", 38000, LINES)).andExpect(status().isCreated()).andReturn();
+        String dossierId = JsonPath.read(created.getResponse().getContentAsString(), "$.dossierId");
+
+        assertEquals(1, eventsOf("saga-event").size());
+        OutboxEvent event = eventsOf("saga-event").get(0);
+        assertEquals("booking.confirmed", event.routingKey());
+        assertTrue(event.payload().contains("\"type\":\"BookingConfirmed\""));
+        assertTrue(event.payload().contains(dossierId));
+        assertTrue(event.payload().contains("\"totalMinor\":38000"));
+        assertFalse(event.isPublished());
+
+        // Un rejeu et un conflit ne publient rien de plus.
+        mvc.perform(dossier("saga-event", 38000, LINES)).andExpect(status().isOk());
+        mvc.perform(dossier("saga-event", 1, LINES)).andExpect(status().isConflict());
+        assertEquals(1, eventsOf("saga-event").size());
+    }
+
+    @Test
+    void aCancelledDossierRecordsABookingCompensatedEvent() throws Exception {
+        mvc.perform(post("/v1/dossiers").contentType("application/json").content(
+                "{\"sagaId\":\"saga-cancelled\",\"status\":\"CANCELLED\",\"totalMinor\":100,\"lines\":" + LINES + "}"))
+            .andExpect(status().isCreated());
+
+        assertEquals(1, eventsOf("saga-cancelled").size());
+        assertEquals("booking.compensated", eventsOf("saga-cancelled").get(0).routingKey());
+    }
+
+    @Test
+    void aPendingDossierRecordsNoEvent() throws Exception {
+        mvc.perform(post("/v1/dossiers").contentType("application/json").content(
+                "{\"sagaId\":\"saga-waiting\",\"status\":\"PENDING\",\"totalMinor\":100,\"lines\":" + LINES + "}"))
+            .andExpect(status().isCreated());
+
+        assertTrue(eventsOf("saga-waiting").isEmpty());
+    }
+
+    private List<OutboxEvent> eventsOf(String sagaId) {
+        return outbox.findAll().stream().filter(event -> event.payload().contains("\"" + sagaId + "\"")).toList();
     }
 
     @Test

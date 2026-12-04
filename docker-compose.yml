@@ -129,10 +129,28 @@ services:
       <<: *otel
       OTEL_SERVICE_NAME: booking-service
       SPRING_DATASOURCE_URL: "jdbc:h2:file:/data/booking;WRITE_DELAY=0"
+      SPRING_RABBITMQ_HOST: rabbitmq
     ports:
       - "8086:8080"
     volumes:
       - booking-data:/data
+
+  notification-service:
+    build:
+      context: .
+      dockerfile: services/notification-service/Dockerfile
+    environment:
+      <<: *otel
+      OTEL_SERVICE_NAME: notification-service
+      SPRING_DATASOURCE_URL: "jdbc:h2:file:/data/notification;WRITE_DELAY=0"
+      SPRING_RABBITMQ_HOST: rabbitmq
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    ports:
+      - "8087:8080"
+    volumes:
+      - notification-data:/data
 
 volumes:
   rail-requests:
@@ -140,6 +158,7 @@ volumes:
   carsharing-data:
   pricing-data:
   booking-data:
+  notification-data:
 
 networks:
   default:

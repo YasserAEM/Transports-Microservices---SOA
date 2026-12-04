@@ -34,6 +34,7 @@
         <module>services/carsharing-service</module>
         <module>services/pricing-service</module>
         <module>services/booking-service</module>
+        <module>services/notification-service</module>
     </modules>
 
     <dependencyManagement>

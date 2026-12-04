@@ -30,6 +30,24 @@ La colonne `saga_id` est unique : une saga ne produit jamais deux dossiers.
 - deux requêtes identiques simultanées : la perdante rattrape la violation de la contrainte unique et renvoie le
   dossier de la gagnante.
 
+## Événements publiés (patron outbox)
+
+À la **création** d'un dossier, le service enregistre un événement dans la table `outbox_events`, dans la même
+transaction que le dossier :
+
+| Statut du dossier créé | Événement | Clé de routage |
+|---|---|---|
+| `CONFIRMED` | `BookingConfirmed` (`dossierId`, `totalMinor`) | `booking.confirmed` |
+| `CANCELLED` | `BookingCompensated` (raison « Dossier annulé ») | `booking.compensated` |
+| `PENDING` | aucun | |
+
+Un rejeu (200) ou un conflit (409) ne produit aucun événement. Un relais (`OutboxRelay`) publie chaque seconde les
+événements en attente sur l'exchange `mobility.events`, dans l'ordre, et les marque comme publiés. Si RabbitMQ est
+arrêté, le dossier est quand même créé et l'événement attend en base : rien n'est perdu, et le relais renvoie ce qui
+manque dès que le broker revient. Garantie « au moins une fois » : les consommateurs dédoublonnent par `eventId`.
+Limite connue : si aucune file n'est encore liée à l'exchange quand un événement part, RabbitMQ l'écarte (les files
+sont créées par les consommateurs au premier démarrage).
+
 ## Validation (400 `INVALID_REQUEST`)
 
 `sagaId` absent, vide ou de plus de 64 caractères ; `totalMinor` absent, négatif ou décimal ; liste de lignes vide

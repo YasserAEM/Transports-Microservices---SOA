@@ -5,9 +5,11 @@
 !integration/canonical-model/pom.xml
 !integration/events/pom.xml
 !integration/canonical-model/src/**
+!integration/events/src/main/**
 !integration/bridge-idempotency/pom.xml
 !integration/bridge-idempotency/src/main/**
 !services/carsharing-service/pom.xml
 !services/pricing-service/pom.xml
 !services/booking-service/pom.xml
+!services/notification-service/pom.xml
 !services/booking-service/src/**

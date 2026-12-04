@@ -5,8 +5,13 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import ma.mobility.events.BookingCompensated;
+import ma.mobility.events.BookingConfirmed;
+import org.slf4j.MDC;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Création idempotente par sagaId :
@@ -15,8 +20,12 @@ import org.springframework.stereotype.Service;
  *   <li>rejeu avec le même contenu : le dossier existant est renvoyé ({@code created = false}) ;</li>
  *   <li>même sagaId avec un autre contenu : {@link SagaConflictException}.</li>
  * </ul>
- * Le service n'est pas transactionnel : chaque appel au dépôt a sa propre transaction, ce qui permet de
- * rattraper la violation de la contrainte unique quand deux requêtes identiques arrivent en même temps.
+ * Le service n'est pas transactionnel : la création (dossier + événement à publier) a sa propre transaction, ce qui
+ * permet de rattraper la violation de la contrainte unique quand deux requêtes identiques arrivent en même temps.
+ *
+ * <p>À la création d'un dossier CONFIRMED (ou CANCELLED), l'événement {@code BookingConfirmed} (ou
+ * {@code BookingCompensated}) est écrit dans l'outbox dans la <b>même transaction</b> que le dossier : il existe
+ * si et seulement si le dossier existe. Un rejeu ne publie rien.
  */
 @Service
 class DossierService {
@@ -28,10 +37,15 @@ class DossierService {
 
     private final DossierRepository dossiers;
     private final Clock clock;
+    private final Outbox outbox;
+    private final TransactionTemplate transaction;
 
-    DossierService(DossierRepository dossiers, Clock clock) {
+    DossierService(DossierRepository dossiers, Clock clock, Outbox outbox,
+                   PlatformTransactionManager transactionManager) {
         this.dossiers = dossiers;
         this.clock = clock;
+        this.outbox = outbox;
+        this.transaction = new TransactionTemplate(transactionManager);
     }
 
     Result create(DossierRequest request) {
@@ -48,12 +62,33 @@ class DossierService {
         Dossier dossier = new Dossier(UUID.randomUUID().toString(), request.sagaId(), status, clock.instant(),
             total, lines);
         try {
-            return new Result(dossiers.saveAndFlush(dossier).toResponse(), true);
+            DossierResponse saved = transaction.execute(tx -> {
+                DossierResponse response = dossiers.saveAndFlush(dossier).toResponse();
+                recordEvent(response);
+                return response;
+            });
+            return new Result(saved, true);
         } catch (DataIntegrityViolationException race) {
             // une requête identique vient de créer le dossier entre notre lecture et notre écriture
             Dossier winner = dossiers.findBySagaId(request.sagaId()).orElseThrow(() -> race);
             return replay(winner, status, total, lines);
         }
+    }
+
+    private void recordEvent(DossierResponse dossier) {
+        String traceId = currentTraceId();
+        switch (dossier.status()) {
+            case CONFIRMED -> outbox.record(BookingConfirmed.of(dossier.sagaId(), traceId, dossier.dossierId(),
+                dossier.totalMinor()));
+            case CANCELLED -> outbox.record(BookingCompensated.of(dossier.sagaId(), traceId, "Dossier annulé"));
+            default -> { }
+        }
+    }
+
+    /** Identifiant de la trace en cours, posé dans le contexte de log par l'agent OpenTelemetry (null sinon). */
+    private static String currentTraceId() {
+        String traceId = MDC.get("trace_id");
+        return traceId == null || traceId.isBlank() ? null : traceId;
     }
 
     DossierResponse find(String dossierId) {
