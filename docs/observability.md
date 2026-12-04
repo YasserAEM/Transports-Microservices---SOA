@@ -68,3 +68,29 @@ python3 integration/tests/verify-observability.py
 Le dernier scénario suspend puis reprend Jaeger pour conserver les traces antérieures. Il génère ensuite un contexte distinct par requête, compare les spans aux logs et affiche les identifiants consultables. Il teste la recherche, le hold, la confirmation, l’annulation, le rejeu, le refus de stock et la suspension temporaire de chaque partenaire. Les annulations et reprises sont effectuées dans des blocs de nettoyage.
 
 Les spans manuels mesurent l’appel depuis le bridge. Les partenaires n’exportent aucun span interne. Lors d’un rejeu réussi, le journal lit H2 et répond avant l’entrée dans le client distant. Si Jaeger est indisponible, l’export asynchrone peut perdre des traces. Les routes métier continuent à utiliser les partenaires et le journal.
+
+## Trace de bout en bout : de la gateway aux fournisseurs
+
+Les sept services Java (gateway, deux bridges, carsharing, pricing, booking, notification) portent l'agent et un
+`OTEL_SERVICE_NAME` distinct. Une recherche `GET /v1/search` donne une seule trace :
+
+```text
+gateway (span serveur GET /v1/search)
+   ├─ client HTTP → rail-bridge → span CLIENT CORBA
+   ├─ client HTTP → air-bridge  → span CLIENT SOAP
+   └─ client HTTP → carsharing-service → JDBC
+```
+
+La gateway lance les trois appels en parallèle sur son propre pool de threads ; l'agent copie le contexte vers ces
+threads, ce qui garde les trois branches dans la même trace.
+
+Deux scripts, à lancer depuis la racine :
+
+```bash
+bash demo/check-tracing-config.sh   # sans Docker : agent, `<<: *otel` et nom unique pour chaque service
+bash demo/trace-demo.sh             # pile démarrée : impose un traceId, interroge Jaeger, liste les services de la trace
+```
+
+`trace-demo.sh` échoue si l'un des quatre services (gateway, rail-bridge, air-bridge, carsharing-service) manque dans
+la trace. Pour l'oral, la page de la trace s'ouvre avec `http://localhost:16686/trace/<traceId>`.
+
