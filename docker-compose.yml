@@ -152,6 +152,24 @@ services:
     volumes:
       - notification-data:/data
 
+  # --- Porte d'entrée unique : JWT, puis relais vers les microservices ---
+  gateway:
+    build:
+      context: .
+      dockerfile: gateway/Dockerfile
+    environment:
+      <<: *otel
+      OTEL_SERVICE_NAME: gateway
+      # Secret de signature des jetons (32 caractères minimum). Valeur de démo : à surcharger hors démonstration
+      # avec `GATEWAY_AUTH_SECRET=... docker compose up -d`.
+      GATEWAY_AUTH_SECRET: ${GATEWAY_AUTH_SECRET:-secret-de-demonstration-a-changer-0123456789}
+      GATEWAY_UPSTREAMS_CARSHARING: http://carsharing-service:8080
+      GATEWAY_UPSTREAMS_PRICING: http://pricing-service:8080
+      GATEWAY_UPSTREAMS_BOOKING: http://booking-service:8080
+      GATEWAY_UPSTREAMS_NOTIFICATION: http://notification-service:8080
+    ports:
+      - "8088:8080"
+
 volumes:
   rail-requests:
   air-requests:

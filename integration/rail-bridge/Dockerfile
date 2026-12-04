@@ -10,6 +10,7 @@ COPY services/carsharing-service/pom.xml services/carsharing-service/pom.xml
 COPY services/pricing-service/pom.xml services/pricing-service/pom.xml
 COPY services/booking-service/pom.xml services/booking-service/pom.xml
 COPY services/notification-service/pom.xml services/notification-service/pom.xml
+COPY gateway/pom.xml gateway/pom.xml
 COPY integration/canonical-model/src integration/canonical-model/src
 COPY integration/rail-bridge/src integration/rail-bridge/src
 RUN --mount=type=cache,id=mobilite-maven,target=/root/.m2/repository,sharing=locked mvn -B -pl integration/rail-bridge -am -DskipTests package

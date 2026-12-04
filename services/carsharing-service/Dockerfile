@@ -11,6 +11,7 @@ COPY services/carsharing-service/pom.xml services/carsharing-service/pom.xml
 COPY services/pricing-service/pom.xml services/pricing-service/pom.xml
 COPY services/booking-service/pom.xml services/booking-service/pom.xml
 COPY services/notification-service/pom.xml services/notification-service/pom.xml
+COPY gateway/pom.xml gateway/pom.xml
 COPY services/carsharing-service/src services/carsharing-service/src
 RUN --mount=type=cache,id=mobilite-maven,target=/root/.m2/repository,sharing=locked mvn -B -pl services/carsharing-service -am -DskipTests package
 

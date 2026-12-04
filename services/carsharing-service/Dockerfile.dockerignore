@@ -11,4 +11,5 @@
 !services/pricing-service/pom.xml
 !services/booking-service/pom.xml
 !services/notification-service/pom.xml
+!gateway/pom.xml
 !services/carsharing-service/src/**
