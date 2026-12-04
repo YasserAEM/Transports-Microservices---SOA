@@ -33,6 +33,9 @@ GATEWAY_AUTH_SECRET="un-secret-long-et-aleatoire-0123456789" docker compose up -
 | `/v1/notifications` | notification-service | `http://notification-service:8080` |
 | `/v1/offers`, `/v1/holds` | carsharing-service | `http://carsharing-service:8080` |
 
+La recherche (`/v1/search`) interroge en plus `rail-bridge` et `air-bridge` (`http://rail-bridge:8080`,
+`http://air-bridge:8080`, variables `GATEWAY_UPSTREAMS_RAIL` et `GATEWAY_UPSTREAMS_AIR`).
+
 Les méthodes `GET`, `POST`, `PUT` et `DELETE` sont relayées avec leur corps et leur requête (query string). La réponse
 du service revient telle quelle : statut (201, 409…), `Location`, corps.
 
@@ -41,6 +44,39 @@ du service revient telle quelle : statut (201, 409…), `Location`, corps.
 - `Content-Type`, `Accept`, `Accept-Language` et `Idempotency-Key` sont transmis.
 - Le traçage continue : l'agent OpenTelemetry de la gateway transmet `traceparent`, donc l'appel apparaît dans Jaeger
   sous `gateway` puis sous le service.
+
+## Recherche multimodale : `GET /v1/search`
+
+```bash
+curl -s -H "Authorization: Bearer $TOKEN" \
+  "http://localhost:8088/v1/search?origin=Casablanca&destination=Rabat&date=2026-11-15"
+```
+
+Paramètres : `origin`, `destination`, `date` (AAAA-MM-JJ), et `modes` facultatif (`RAIL,AIR,CAR`, tous par défaut).
+La gateway interroge **en parallèle** le rail (par `rail-bridge`), l'air (par `air-bridge`) et l'autopartage
+(`carsharing-service`), chacun avec un délai maximum de 3 s (`gateway.search-timeout`).
+
+```json
+{
+  "offers": [ { "offerId": "RAIL:…", "mode": "RAIL", "priceMinor": 8000, "currency": "MAD", … } ],
+  "unavailableModes": [ { "mode": "AIR", "reason": "TIMEOUT" } ],
+  "complete": false
+}
+```
+
+| Situation | Réponse |
+|---|---|
+| tous les fournisseurs répondent | `200`, `complete: true`, `unavailableModes` vide |
+| un fournisseur tombe ou tarde | `200`, les autres offres, `complete: false`, le mode et la raison (`UNAVAILABLE`, `TIMEOUT`, `INVALID_RESPONSE`) |
+| aucun des modes demandés ne répond | `503`, même corps, `offers` vide |
+| paramètre absent ou invalide | `400` `INVALID_REQUEST`, aucun fournisseur appelé |
+
+Les offres sont triées par heure de départ puis par prix. Un fournisseur qui renvoie un horaire sans fuseau est lu à
+l'heure du Maroc.
+
+**Couche anti-corruption.** La gateway ne recopie jamais la réponse d'un fournisseur : elle la lit en modèle canonique
+(`Offer`), écarte les offres incohérentes (identifiant vide, mode qui n'est pas celui du fournisseur, prix ou stock
+négatif) et réécrit elle-même le JSON. Aucun type CORBA ou SOAP ne sort : les bridges ont déjà fait la traduction.
 
 ## Pannes
 
@@ -52,12 +88,14 @@ du service revient telle quelle : statut (201, 409…), `Location`, corps.
 
 Les délais (connexion 2 s, lecture 10 s) se règlent par `gateway.connect-timeout` et `gateway.read-timeout`.
 
-## Tests (11)
+## Tests (21)
 
 `GatewayTest` lance la gateway contre un faux service HTTP et vérifie : refus sans jeton (le service n'est pas
 appelé), mauvais identifiants, login valide puis relais, corps et `Idempotency-Key` transmis mais pas le jeton, statut
 409 du service préservé, 502, 404, jetons expirés ou falsifiés. `TokenServiceTest` vérifie les champs du jeton et le
-refus d'un secret trop court.
+refus d'un secret trop court. `SearchTest` (10 tests, trois faux fournisseurs) vérifie la fusion triée des 3 modes,
+le résultat partiel (503 d'un fournisseur, délai dépassé), l'appel en parallèle, les réponses invalides écartées, le
+503 quand personne ne répond, le filtre `modes`, l'encodage des paramètres et le refus des paramètres invalides.
 
 ## Démonstration
 

@@ -10,6 +10,8 @@ public class GatewayProperties {
     private final Upstreams upstreams = new Upstreams();
     private Duration connectTimeout = Duration.ofSeconds(2);
     private Duration readTimeout = Duration.ofSeconds(10);
+    /** Délai maximum accordé à chaque fournisseur pendant une recherche. */
+    private Duration searchTimeout = Duration.ofSeconds(3);
 
     public Auth getAuth() {
         return auth;
@@ -33,6 +35,14 @@ public class GatewayProperties {
 
     public void setReadTimeout(Duration readTimeout) {
         this.readTimeout = readTimeout;
+    }
+
+    public Duration getSearchTimeout() {
+        return searchTimeout;
+    }
+
+    public void setSearchTimeout(Duration searchTimeout) {
+        this.searchTimeout = searchTimeout;
     }
 
     public static class Auth {
@@ -85,10 +95,28 @@ public class GatewayProperties {
     }
 
     public static class Upstreams {
+        private String rail = "http://localhost:8082";
+        private String air = "http://localhost:8083";
         private String carsharing = "http://localhost:8084";
         private String pricing = "http://localhost:8085";
         private String booking = "http://localhost:8086";
         private String notification = "http://localhost:8087";
+
+        public String getRail() {
+            return rail;
+        }
+
+        public void setRail(String rail) {
+            this.rail = rail;
+        }
+
+        public String getAir() {
+            return air;
+        }
+
+        public void setAir(String air) {
+            this.air = air;
+        }
 
         public String getCarsharing() {
             return carsharing;

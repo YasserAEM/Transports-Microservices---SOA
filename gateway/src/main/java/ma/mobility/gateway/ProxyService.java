@@ -1,6 +1,7 @@
 package ma.mobility.gateway;
 
 import java.net.URI;
+import java.time.Duration;
 import java.net.http.HttpClient;
 import java.net.http.HttpConnectTimeoutException;
 import java.net.http.HttpTimeoutException;
@@ -35,13 +36,18 @@ class ProxyService {
     private final RestClient client;
 
     ProxyService(GatewayProperties properties) {
+        this.client = buildClient(properties.getConnectTimeout(), properties.getReadTimeout());
+    }
+
+    /** Client HTTP/1.1 avec délai de connexion et délai de réponse : un service lent ne bloque jamais la gateway. */
+    static RestClient buildClient(Duration connectTimeout, Duration readTimeout) {
         HttpClient httpClient = HttpClient.newBuilder()
             .version(HttpClient.Version.HTTP_1_1)
-            .connectTimeout(properties.getConnectTimeout())
+            .connectTimeout(connectTimeout)
             .build();
         JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(httpClient);
-        factory.setReadTimeout(properties.getReadTimeout());
-        this.client = RestClient.builder().requestFactory(factory).build();
+        factory.setReadTimeout(readTimeout);
+        return RestClient.builder().requestFactory(factory).build();
     }
 
     ResponseEntity<byte[]> forward(Route route, HttpMethod method, String pathAndQuery, HttpHeaders incoming,
@@ -87,7 +93,7 @@ class ProxyService {
     }
 
     /** Une connexion qui n'aboutit pas est « injoignable » ; seule une réponse trop lente est un « timeout ». */
-    private static boolean isReadTimeout(Throwable e) {
+    static boolean isReadTimeout(Throwable e) {
         for (Throwable t = e; t != null; t = t.getCause()) {
             if (t instanceof HttpConnectTimeoutException) {
                 return false;

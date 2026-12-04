@@ -163,6 +163,8 @@ services:
       # Secret de signature des jetons (32 caractères minimum). Valeur de démo : à surcharger hors démonstration
       # avec `GATEWAY_AUTH_SECRET=... docker compose up -d`.
       GATEWAY_AUTH_SECRET: ${GATEWAY_AUTH_SECRET:-secret-de-demonstration-a-changer-0123456789}
+      GATEWAY_UPSTREAMS_RAIL: http://rail-bridge:8080
+      GATEWAY_UPSTREAMS_AIR: http://air-bridge:8080
       GATEWAY_UPSTREAMS_CARSHARING: http://carsharing-service:8080
       GATEWAY_UPSTREAMS_PRICING: http://pricing-service:8080
       GATEWAY_UPSTREAMS_BOOKING: http://booking-service:8080
