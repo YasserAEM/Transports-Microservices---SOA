@@ -8,15 +8,23 @@ import org.springframework.stereotype.Component;
 @Component
 class RouteTable {
     private final List<Route> routes;
+    private final Route sagas;
 
     RouteTable(GatewayProperties properties) {
         GatewayProperties.Upstreams up = properties.getUpstreams();
+        this.sagas = new Route("/v1/sagas", "orchestrator", trim(up.getOrchestrator()));
         this.routes = List.of(
+            sagas,
             new Route("/v1/quotes", "pricing", trim(up.getPricing())),
             new Route("/v1/dossiers", "booking", trim(up.getBooking())),
             new Route("/v1/notifications", "notification", trim(up.getNotification())),
             new Route("/v1/offers", "carsharing", trim(up.getCarsharing())),
             new Route("/v1/holds", "carsharing", trim(up.getCarsharing())));
+    }
+
+    /** La route de l'orchestrateur : `POST /v1/bookings` est relayé vers son `POST /v1/sagas`. */
+    Route sagas() {
+        return sagas;
     }
 
     Optional<Route> resolve(String path) {

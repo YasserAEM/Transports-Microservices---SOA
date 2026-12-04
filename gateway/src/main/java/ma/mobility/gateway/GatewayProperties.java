@@ -101,6 +101,8 @@ public class GatewayProperties {
         private String pricing = "http://localhost:8085";
         private String booking = "http://localhost:8086";
         private String notification = "http://localhost:8087";
+        /** Orchestrateur de saga (personne C) : reçoit les réservations. */
+        private String orchestrator = "http://localhost:8090";
 
         public String getRail() {
             return rail;
@@ -148,6 +150,14 @@ public class GatewayProperties {
 
         public void setNotification(String notification) {
             this.notification = notification;
+        }
+
+        public String getOrchestrator() {
+            return orchestrator;
+        }
+
+        public void setOrchestrator(String orchestrator) {
+            this.orchestrator = orchestrator;
         }
     }
 }

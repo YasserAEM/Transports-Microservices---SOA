@@ -169,6 +169,8 @@ services:
       GATEWAY_UPSTREAMS_PRICING: http://pricing-service:8080
       GATEWAY_UPSTREAMS_BOOKING: http://booking-service:8080
       GATEWAY_UPSTREAMS_NOTIFICATION: http://notification-service:8080
+      # Orchestrateur de saga (personne C) : tant qu'il n'est pas ajouté à ce fichier, les réservations répondent 502.
+      GATEWAY_UPSTREAMS_ORCHESTRATOR: http://orchestrator:8080
     ports:
       - "8088:8080"
 

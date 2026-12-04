@@ -61,6 +61,7 @@ class GatewayTest {
         registry.add("gateway.upstreams.pricing", () -> stub);
         registry.add("gateway.upstreams.booking", () -> stub);
         registry.add("gateway.upstreams.carsharing", () -> stub);
+        registry.add("gateway.upstreams.orchestrator", () -> stub);
         // Rien n'écoute sur le port 1 : le service « notification » est donc injoignable.
         registry.add("gateway.upstreams.notification", () -> "http://127.0.0.1:1");
     }
@@ -157,6 +158,43 @@ class GatewayTest {
                 .contentType("application/json").content("{\"conflict\":true}"))
             .andExpect(status().isConflict())
             .andExpect(jsonPath("$.method").value("POST"));
+    }
+
+    private static final String BOOKING =
+        "{\"offerIds\":[\"o-1\"],\"passengers\":[{\"firstName\":\"Ada\",\"lastName\":\"Lovelace\"}]}";
+
+    @Test
+    void bookingIsRelayedToTheOrchestratorAsASaga() throws Exception {
+        mvc.perform(post("/v1/bookings").header("Authorization", "Bearer " + token(SECRET, Duration.ofMinutes(5)))
+                .header("Idempotency-Key", "k-1").contentType("application/json").content(BOOKING))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.method").value("POST"))
+            .andExpect(jsonPath("$.uri").value("/v1/sagas"))
+            .andExpect(jsonPath("$.body").value(BOOKING))
+            .andExpect(jsonPath("$.idempotencyKey").value("k-1"))
+            .andExpect(jsonPath("$.user").value("alice"));
+    }
+
+    @Test
+    void sagaStatusIsRelayedToTheOrchestrator() throws Exception {
+        mvc.perform(get("/v1/sagas/s-1").header("Authorization", "Bearer " + token(SECRET, Duration.ofMinutes(5))))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.uri").value("/v1/sagas/s-1"));
+    }
+
+    @Test
+    void invalidBookingIsRefusedBeforeReachingTheOrchestrator() throws Exception {
+        String auth = "Bearer " + token(SECRET, Duration.ofMinutes(5));
+        mvc.perform(post("/v1/bookings").header("Authorization", auth).contentType("application/json")
+                .content(BOOKING)) // pas d'Idempotency-Key
+            .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        for (String bad : new String[] {"{}", "{\"offerIds\":[],\"passengers\":[]}",
+                "{\"offerIds\":[\"o-1\"],\"passengers\":[{\"firstName\":\"Ada\"}]}", "pas du json"}) {
+            mvc.perform(post("/v1/bookings").header("Authorization", auth).header("Idempotency-Key", "k")
+                    .contentType("application/json").content(bad))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        }
+        org.junit.jupiter.api.Assertions.assertEquals(0, upstreamCalls.get());
     }
 
     @Test

@@ -32,6 +32,7 @@ GATEWAY_AUTH_SECRET="un-secret-long-et-aleatoire-0123456789" docker compose up -
 | `/v1/dossiers` | booking-service | `http://booking-service:8080` |
 | `/v1/notifications` | notification-service | `http://notification-service:8080` |
 | `/v1/offers`, `/v1/holds` | carsharing-service | `http://carsharing-service:8080` |
+| `/v1/sagas` | orchestrateur (personne C) | `http://orchestrator:8080` (`GATEWAY_UPSTREAMS_ORCHESTRATOR`) |
 
 La recherche (`/v1/search`) interroge en plus `rail-bridge` et `air-bridge` (`http://rail-bridge:8080`,
 `http://air-bridge:8080`, variables `GATEWAY_UPSTREAMS_RAIL` et `GATEWAY_UPSTREAMS_AIR`).
@@ -44,6 +45,18 @@ du service revient telle quelle : statut (201, 409…), `Location`, corps.
 - `Content-Type`, `Accept`, `Accept-Language` et `Idempotency-Key` sont transmis.
 - Le traçage continue : l'agent OpenTelemetry de la gateway transmet `traceparent`, donc l'appel apparaît dans Jaeger
   sous `gateway` puis sous le service.
+
+## Réservation : `POST /v1/bookings`
+
+La gateway valide la demande (en-tête `Idempotency-Key` obligatoire ; `offerIds` et `passengers` non vides, chaque
+passager avec `firstName` et `lastName`), puis la relaie à l'orchestrateur sur `POST /v1/sagas`. Le suivi se fait par
+`GET /v1/sagas/{id}`. Le contrat complet est dans [`docs/api/saga-v1.yaml`](../docs/api/saga-v1.yaml).
+
+| Cas | Réponse |
+|---|---|
+| demande invalide | `400` `INVALID_REQUEST`, l'orchestrateur n'est pas appelé |
+| demande valide | la réponse de l'orchestrateur, attendue `202` `{"sagaId":"…"}` |
+| orchestrateur arrêté ou lent | `502` `UPSTREAM_UNAVAILABLE` ou `504` `UPSTREAM_TIMEOUT` |
 
 ## Recherche multimodale : `GET /v1/search`
 
