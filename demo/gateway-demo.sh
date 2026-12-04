@@ -26,7 +26,7 @@ TOKEN="$(echo "$RESPONSE" | sed -n 's/.*"accessToken":"\([^"]*\)".*/\1/p')"
 if [ -z "$TOKEN" ]; then echo "  ECHEC aucun jeton reçu"; exit 1; fi
 
 echo "4) Avec le jeton, un devis passe par la gateway jusqu'au pricing-service :"
-BODY='[{"offerId":"RAIL:T1","mode":"RAIL","priceMinor":20000,"quantity":1},{"offerId":"AIR:F1","mode":"AIR","priceMinor":50000,"quantity":1}]'
+BODY='{"offers":[{"offerId":"RAIL:T1","mode":"RAIL","priceMinor":20000,"quantity":1},{"offerId":"AIR:F1","mode":"AIR","priceMinor":50000,"quantity":1}]}'
 CODE="$(curl -s -o /tmp/gateway-demo-quote.json -w '%{http_code}' -X POST "$GW/v1/quotes" \
   -H "Authorization: Bearer $TOKEN" -H "$JSON" -d "$BODY")"
 check "POST /v1/quotes avec jeton" 200 "$CODE"
