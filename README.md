@@ -1,8 +1,8 @@
-# Plateforme de mobilité multimodale — phase A
+# Plateforme de mobilité multimodale — phases A et B
 
 Projet de fin de cycle ingénieur en architectures distribuées (SOA, microservices, CORBA), encadré par le Pr. Mahmoud NASSAR.
 
-La phase A permet de rechercher, maintenir, confirmer et annuler une place de train ou d’avion avec la même API REST. Deux bridges adaptent les contrats des partenaires fournis. Toute adaptation se fait hors des deux répertoires legacy. L’autopartage, la gateway et la saga relèvent des phases suivantes. [Contrat OpenAPI Provider v1](docs/api/provider-v1.yaml) · [Passation aux membres B et C](docs/phase-a-handover.md)
+La phase A permet de rechercher, maintenir, confirmer et annuler une place de train ou d’avion avec la même API REST. Deux bridges adaptent les contrats des partenaires fournis. Toute adaptation se fait hors des deux répertoires legacy. La phase B ajoute l’autopartage, la tarification, les dossiers, les notifications, une gateway et un bus d’événements ([section Phase B](#phase-b--microservices-gateway-et-événements)). La saga relève de la phase C. [Contrat OpenAPI Provider v1](docs/api/provider-v1.yaml) · [Passation aux membres B et C](docs/phase-a-handover.md)
 
 ```mermaid
 flowchart LR
@@ -125,3 +125,57 @@ Exécuter ces scénarios successivement. Ils recréent les bridges avec leurs vo
 - Chaque bridge dispose d’un volume H2 indépendant. Conserver ces volumes pour retrouver les résultats après recréation. Les partenaires gardent leur stock et leurs réservations en mémoire. Un redémarrage partenaire peut donc désynchroniser son état du journal. Jaeger stocke également ses traces en mémoire.
 - Un hold expire après dix minutes. Rejouer sa clé retourne son résultat historique. Une panne entre mutation distante et écriture locale peut imposer une réconciliation. [Cycle de réservation](docs/03-semantique-saga.md) · [Conduite à tenir pour la saga](docs/phase-a-handover.md)
 - Les heures sans décalage sont interprétées dans le fuseau de Casablanca. La classification des refus SOAP dépend des libellés du partenaire. [ADR CORBA](docs/adr/001-bridge-corba.md) · [ADR SOAP](docs/adr/002-bridge-soap.md) · [ADR modèle canonique](docs/adr/003-canonical-model.md)
+
+## Phase B : microservices, gateway et événements
+
+![Architecture de la phase B](docs/img/phase-b/12-architecture-phase-b.png)
+
+| Emplacement | Rôle |
+|---|---|
+| `services/carsharing-service/` | Autopartage : Provider v1 pour le mode `CAR` (port 8084) |
+| `services/pricing-service/` | Devis : frais par ligne et remise multimodale (port 8085) |
+| `services/booking-service/` | Dossier d'une saga, événements par outbox (port 8086) |
+| `services/notification-service/` | Notifications à partir des événements RabbitMQ (port 8087) |
+| `gateway/` | Point d'entrée unique : JWT, relais, recherche agrégée, réservation (port 8088) |
+| `integration/events/`, `integration/rabbitmq/` | Format des événements et exchange `mobility.events` |
+| `docs/api/saga-v1.yaml` | Contrat d'entrée de l'orchestrateur de saga (personne C) |
+| `docs/adr/004` à `006`, `docs/rapport-phase-b.md` | Décisions et rapport de la phase B |
+| `demo/` | Scripts de démonstration et de vérification |
+
+### Démarrer toute la pile
+
+```bash
+mvn -B clean verify
+docker compose up --build -d
+sleep 90
+docker compose ps
+bash demo/verify-phase-b.sh
+```
+
+`verify-phase-b.sh` doit se terminer par `PHASE B OK`. Les bridges et les serveurs CORBA et SOAP peuvent mettre une vingtaine de secondes à répondre après le démarrage : le script réessaie la recherche. Autres adresses : RabbitMQ http://localhost:15672 (utilisateur `mobility`, mot de passe `mobility`), Jaeger http://localhost:16686.
+
+### Recette pour la personne C
+
+Les appels passent tous par la gateway (`http://localhost:8088`).
+
+```bash
+TOKEN=$(curl -s -X POST localhost:8088/v1/auth/token -H 'Content-Type: application/json' \
+  -d '{"username":"demo","password":"demo"}' | sed -n 's/.*"accessToken":"\([^"]*\)".*/\1/p')
+
+# 1. Recherche : rail et voiture sur Casablanca-Rabat, avion sur Casablanca-Paris
+curl -s -G localhost:8088/v1/search -H "Authorization: Bearer $TOKEN" \
+  --data-urlencode origin=Casablanca --data-urlencode destination=Rabat --data-urlencode date=2026-11-15
+
+# 2. Réservation : relayée à l'orchestrateur (502 tant qu'il n'est pas dans le compose, 202 ensuite)
+curl -s -i -X POST localhost:8088/v1/bookings -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -H 'Idempotency-Key: recette-1' \
+  -d '{"offerIds":["CAR:V1"],"passengers":[{"firstName":"Ada","lastName":"Lovelace"}]}'
+
+# 3. Événement publié deux fois, une seule notification
+bash demo/publish-test-event.sh
+
+# 4. Une trace de bout en bout (gateway, bridges, carsharing)
+bash demo/trace-demo.sh
+```
+
+Pour brancher l'orchestrateur : ajouter son service au compose sur le réseau par défaut, avec le nom `orchestrator` et le port 8080 (adresse déjà attendue par la gateway, `GATEWAY_UPSTREAMS_ORCHESTRATOR`), implémenter `POST /v1/sagas` et `GET /v1/sagas/{id}` selon [`docs/api/saga-v1.yaml`](docs/api/saga-v1.yaml), puis publier ses événements sur l'exchange `mobility.events` avec le format de [`integration/events`](integration/events/README.md). Chaque service a son README (`services/*/README.md`, `gateway/README.md`).
