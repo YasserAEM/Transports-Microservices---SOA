@@ -36,6 +36,7 @@
         <module>services/booking-service</module>
         <module>services/notification-service</module>
         <module>gateway</module>
+        <module>orchestrator</module>
     </modules>
 
     <dependencyManagement>
