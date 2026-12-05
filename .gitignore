@@ -22,3 +22,4 @@ ior/*.ior
 *.log
 *~
 __pycache__/
+.trace-demo.json

@@ -7,6 +7,10 @@ set -u
 GW="${GATEWAY_URL:-http://localhost:8088}"
 JAEGER="${JAEGER_URL:-http://localhost:16686}"
 JSON='Content-Type: application/json'
+# Fichier relatif : sous Git Bash, /tmp n'est pas le même dossier pour curl (Git Bash) et python (Windows).
+TRACE_FILE=".trace-demo.json"
+rm -f "$TRACE_FILE"
+trap 'rm -f "$TRACE_FILE"' EXIT
 
 TOKEN="$(curl -s -X POST "$GW/v1/auth/token" -H "$JSON" \
   -d "{\"username\":\"${GATEWAY_USER:-demo}\",\"password\":\"${GATEWAY_PASSWORD:-demo}\"}" \
@@ -17,21 +21,21 @@ TOKEN="$(curl -s -X POST "$GW/v1/auth/token" -H "$JSON" \
 TRACE_ID="$(python -c 'import uuid; print(uuid.uuid4().hex)')"
 echo "traceId imposé : $TRACE_ID"
 
-CODE="$(curl -s -o /tmp/trace-demo-search.json -w '%{http_code}' \
+CODE="$(curl -s -o /dev/null -w '%{http_code}' \
   -H "Authorization: Bearer $TOKEN" -H "traceparent: 00-$TRACE_ID-0123456789abcdef-01" \
   "$GW/v1/search?origin=Casablanca&destination=Rabat&date=2026-11-15")"
 echo "GET /v1/search : HTTP $CODE"
 
 echo "Attente de la trace dans Jaeger (20 secondes au plus)..."
 for i in $(seq 1 20); do
-  if curl -fs "$JAEGER/api/traces/$TRACE_ID" -o /tmp/trace-demo-trace.json 2>/dev/null; then break; fi
+  if curl -fs "$JAEGER/api/traces/$TRACE_ID" -o "$TRACE_FILE" 2>/dev/null; then break; fi
   sleep 1
 done
-[ -s /tmp/trace-demo-trace.json ] || { echo "ECHEC : Jaeger n'a pas reçu la trace $TRACE_ID"; exit 1; }
+[ -s "$TRACE_FILE" ] || { echo "ECHEC : Jaeger n'a pas reçu la trace $TRACE_ID"; exit 1; }
 
-python - "$TRACE_ID" <<'PY'
+python - "$TRACE_ID" "$TRACE_FILE" <<'PY'
 import json, sys
-data = json.load(open("/tmp/trace-demo-trace.json", encoding="utf-8"))["data"][0]
+data = json.load(open(sys.argv[2], encoding="utf-8"))["data"][0]
 names = {pid: p["serviceName"] for pid, p in data["processes"].items()}
 spans = data["spans"]
 by_service = {}
