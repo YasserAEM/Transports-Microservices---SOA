@@ -39,10 +39,15 @@ ALL=""
 for attempt in 1 2 3 4; do
   ALL="$(curl -s -G "$GW/v1/search" -H "$AUTH" --data-urlencode origin=Casablanca \
     --data-urlencode destination=Rabat --data-urlencode date=2026-11-15 | modes_of)"
-  [ "$ALL" = "AIR,CAR,RAIL complete=true" ] && break
+  [ "$ALL" = "CAR,RAIL complete=true" ] && break
   [ "$attempt" -lt 4 ] && { echo "        essai $attempt : $ALL, nouvel essai dans 10 secondes"; sleep 10; }
 done
-check "recherche des trois modes" "AIR,CAR,RAIL complete=true" "$ALL"
+# Casablanca -> Rabat : le rail et la voiture ont des offres ; `complete=true` prouve que l'avion a aussi répondu
+# (sans vol sur ce trajet : les données de démonstration n'ont aucun trajet commun aux trois modes).
+check "Casablanca -> Rabat, tous modes (rail, voiture, avion répond)" "CAR,RAIL complete=true" "$ALL"
+ONLY_AIR="$(curl -s -G "$GW/v1/search" -H "$AUTH" --data-urlencode origin=Casablanca \
+  --data-urlencode destination=Paris --data-urlencode date=2026-11-15 --data-urlencode modes=AIR | modes_of)"
+check "Casablanca -> Paris, avion seul" "AIR complete=true" "$ONLY_AIR"
 ONLY_CAR="$(curl -s -G "$GW/v1/search" -H "$AUTH" --data-urlencode origin=Casablanca \
   --data-urlencode destination=Rabat --data-urlencode date=2026-11-15 --data-urlencode modes=CAR | modes_of)"
 check "recherche limitée à CAR" "CAR complete=true" "$ONLY_CAR"
