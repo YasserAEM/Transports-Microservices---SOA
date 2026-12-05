@@ -26,9 +26,17 @@ CODE="$(curl -s -o /dev/null -w '%{http_code}' \
   "$GW/v1/search?origin=Casablanca&destination=Rabat&date=2026-11-15")"
 echo "GET /v1/search : HTTP $CODE"
 
-echo "Attente de la trace dans Jaeger (20 secondes au plus)..."
-for i in $(seq 1 20); do
-  if curl -fs "$JAEGER/api/traces/$TRACE_ID" -o "$TRACE_FILE" 2>/dev/null; then break; fi
+# Chaque service exporte ses spans par lots : la trace arrive en plusieurs fois. On attend donc que les quatre
+# services attendus y figurent, au lieu de lire la trace dès les premiers spans.
+echo "Attente de la trace dans Jaeger (30 secondes au plus)..."
+for i in $(seq 1 30); do
+  if curl -fs "$JAEGER/api/traces/$TRACE_ID" -o "$TRACE_FILE" 2>/dev/null && python - "$TRACE_FILE" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))["data"][0]
+found = {p["serviceName"] for p in d["processes"].values()}
+sys.exit(0 if {"gateway", "rail-bridge", "air-bridge", "carsharing-service"} <= found else 1)
+PY
+  then break; fi
   sleep 1
 done
 [ -s "$TRACE_FILE" ] || { echo "ECHEC : Jaeger n'a pas reçu la trace $TRACE_ID"; exit 1; }
