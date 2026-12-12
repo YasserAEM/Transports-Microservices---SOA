@@ -26,8 +26,8 @@ class SagaJournal {
     }
 
     @Transactional
-    void stepFailed(SagaStep step, String error, Instant now, SagaEvent event) {
-        step.fail(error, now);
+    void stepFailed(SagaStep step, String error, String errorCode, Instant now, SagaEvent event) {
+        step.fail(error, errorCode, now);
         steps.save(step);
         if (event != null) {
             outbox.record(event);

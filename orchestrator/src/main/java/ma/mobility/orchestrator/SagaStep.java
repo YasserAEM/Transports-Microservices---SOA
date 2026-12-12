@@ -44,6 +44,9 @@ public class SagaStep {
     @Column(length = 512)
     private String error;
 
+    @Column(name = "error_code", length = 64)
+    private String errorCode;
+
     @Column(nullable = false)
     private int attempts;
 
@@ -69,6 +72,14 @@ public class SagaStep {
         return stepName;
     }
 
+    TransportMode mode() {
+        return mode;
+    }
+
+    String errorCode() {
+        return errorCode;
+    }
+
     SagaStepStatus status() {
         return status;
     }
@@ -89,6 +100,7 @@ public class SagaStep {
         this.status = SagaStepStatus.STARTED;
         this.attempts++;
         this.error = null;
+        this.errorCode = null;
         this.startedAt = now;
         this.finishedAt = null;
     }
@@ -99,8 +111,9 @@ public class SagaStep {
         this.finishedAt = now;
     }
 
-    void fail(String error, Instant now) {
+    void fail(String error, String errorCode, Instant now) {
         this.status = SagaStepStatus.FAILED;
+        this.errorCode = errorCode;
         this.error = error == null ? null : error.substring(0, Math.min(error.length(), 500));
         this.finishedAt = now;
     }

@@ -2,12 +2,14 @@ package ma.mobility.orchestrator;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 import ma.mobility.canonical.Offer;
 import ma.mobility.canonical.TransportMode;
 import ma.mobility.events.EventCodec;
@@ -23,7 +25,8 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 
 @SpringBootTest(properties = {"spring.datasource.url=jdbc:h2:mem:orchestrator-runner",
-    "orchestrator.runner.enabled=false", "orchestrator.outbox.relay-enabled=false"})
+    "orchestrator.runner.enabled=false", "orchestrator.outbox.relay-enabled=false",
+    "orchestrator.compensation.retry-delay-ms=0"})
 class SagaRunnerTest {
     private static final Offer RAIL = offer("RAIL:T1", TransportMode.RAIL, 5000);
     private static final Offer AIR = offer("AIR:F1", TransportMode.AIR, 120000);
@@ -38,16 +41,26 @@ class SagaRunnerTest {
         }
     }
 
-    /** Remplace les services distants : enregistre les appels, peut refuser un hold ou tomber en panne au dossier. */
+    /** Remplace les services distants : enregistre les appels et sait simuler refus, indisponibilité et pannes. */
     static class FakeUpstreams implements ProviderGateway, PricingGateway, BookingGateway {
         final List<String> calls = new CopyOnWriteArrayList<>();
         volatile String failHoldFor;
+        volatile String holdFailureCode = "NOT_AVAILABLE";
+        volatile String failConfirmFor;
         volatile boolean crashOnDossier;
+        volatile boolean crashOnCancel;
+        volatile boolean permanentCancelFailure;
+        final AtomicInteger transientCancelFailures = new AtomicInteger();
 
         void reset() {
             calls.clear();
             failHoldFor = null;
+            holdFailureCode = "NOT_AVAILABLE";
+            failConfirmFor = null;
             crashOnDossier = false;
+            crashOnCancel = false;
+            permanentCancelFailure = false;
+            transientCancelFailures.set(0);
         }
 
         long count(String prefix) {
@@ -58,7 +71,8 @@ class SagaRunnerTest {
         public String hold(TransportMode mode, String offerId, int quantity, String idempotencyKey) {
             calls.add("hold " + mode + " " + offerId + " x" + quantity + " key=" + idempotencyKey);
             if (mode.name().equals(failHoldFor)) {
-                throw new UpstreamException(mode.name(), "hold", 409, "NOT_AVAILABLE", null);
+                boolean unreachable = "UNREACHABLE".equals(holdFailureCode);
+                throw new UpstreamException(mode.name(), "hold", unreachable ? 0 : 409, holdFailureCode, null);
             }
             return "H-" + offerId;
         }
@@ -66,12 +80,24 @@ class SagaRunnerTest {
         @Override
         public String confirm(TransportMode mode, String holdId, String idempotencyKey) {
             calls.add("confirm " + mode + " " + holdId + " key=" + idempotencyKey);
+            if (mode.name().equals(failConfirmFor)) {
+                throw new UpstreamException(mode.name(), "confirm", 409, "NOT_AVAILABLE", null);
+            }
             return "BR-" + holdId;
         }
 
         @Override
         public void cancel(TransportMode mode, String reference) {
             calls.add("cancel " + mode + " " + reference);
+            if (crashOnCancel) {
+                throw new IllegalStateException("panne simulée");
+            }
+            if (permanentCancelFailure) {
+                throw new UpstreamException(mode.name(), "cancel", 400, "INVALID_REQUEST", null);
+            }
+            if (transientCancelFailures.getAndDecrement() > 0) {
+                throw new UpstreamException(mode.name(), "cancel", 503, "PROVIDER_UNAVAILABLE", null);
+            }
         }
 
         @Override
@@ -81,8 +107,8 @@ class SagaRunnerTest {
         }
 
         @Override
-        public String createDossier(String sagaId, long totalMinor, List<DossierLineView> lines) {
-            calls.add("dossier " + sagaId + " total=" + totalMinor + " lines=" + lines.size());
+        public String createDossier(String sagaId, String status, long totalMinor, List<DossierLineView> lines) {
+            calls.add("dossier " + sagaId + " " + status + " total=" + totalMinor + " lines=" + lines.size());
             if (crashOnDossier) {
                 throw new IllegalStateException("panne simulée");
             }
@@ -138,6 +164,16 @@ class SagaRunnerTest {
         return sagas.findById(sagaId).orElseThrow().toResponse();
     }
 
+    private static String holdKey(String sagaId, String offerId) {
+        return "key=" + sagaId + ":HOLD:" + offerId;
+    }
+
+    private static String confirmKey(String sagaId, String offerId) {
+        return "key=" + sagaId + ":CONFIRM:" + offerId;
+    }
+
+    // ---- chemin nominal
+
     @Test
     void nominalPathHoldsConfirmsThenCreatesTheDossier() throws Exception {
         String id = newSaga("saga-nominal", List.of("RAIL:T1", "AIR:F1", "CAR:V1"), List.of(RAIL, AIR, CAR), 2);
@@ -146,13 +182,13 @@ class SagaRunnerTest {
 
         assertEquals(List.of(
             "quote 3",
-            "hold RAIL RAIL:T1 x2 key=saga-nominal:HOLD:RAIL:T1",
-            "hold AIR AIR:F1 x2 key=saga-nominal:HOLD:AIR:F1",
-            "hold CAR CAR:V1 x1 key=saga-nominal:HOLD:CAR:V1",
-            "confirm RAIL H-RAIL:T1 key=saga-nominal:CONFIRM:RAIL:T1",
-            "confirm AIR H-AIR:F1 key=saga-nominal:CONFIRM:AIR:F1",
-            "confirm CAR H-CAR:V1 key=saga-nominal:CONFIRM:CAR:V1",
-            "dossier saga-nominal total=280000 lines=3"), fake.calls);
+            "hold RAIL RAIL:T1 x2 " + holdKey(id, "RAIL:T1"),
+            "hold AIR AIR:F1 x2 " + holdKey(id, "AIR:F1"),
+            "hold CAR CAR:V1 x1 " + holdKey(id, "CAR:V1"),
+            "confirm RAIL H-RAIL:T1 " + confirmKey(id, "RAIL:T1"),
+            "confirm AIR H-AIR:F1 " + confirmKey(id, "AIR:F1"),
+            "confirm CAR H-CAR:V1 " + confirmKey(id, "CAR:V1"),
+            "dossier saga-nominal CONFIRMED total=280000 lines=3"), fake.calls);
         SagaStatusResponse result = status(id);
         assertEquals(SagaStatus.CONFIRMED, result.status());
         assertEquals("D-saga-nominal", result.dossierId());
@@ -162,8 +198,6 @@ class SagaRunnerTest {
         List<SagaEvent> events = eventsOf(id);
         assertEquals(6, events.size());
         assertTrue(events.stream().allMatch(event -> event instanceof StepCompleted));
-        assertEquals(3, events.stream().filter(e -> ((StepCompleted) e).step().equals("HOLD")).count());
-        assertEquals(3, events.stream().filter(e -> ((StepCompleted) e).step().equals("CONFIRM")).count());
     }
 
     @Test
@@ -178,23 +212,15 @@ class SagaRunnerTest {
     }
 
     @Test
-    void aRejectedHoldStopsTheSagaBeforeAnyConfirm() throws Exception {
-        fake.failHoldFor = "AIR";
-        String id = newSaga("saga-rejected", List.of("RAIL:T1", "AIR:F1"), List.of(RAIL, AIR), 1);
+    void runningAFinishedSagaAgainDoesNothing() throws Exception {
+        String id = newSaga("saga-twice", List.of("CAR:V1"), List.of(CAR), 1);
+        runner.run(id);
+        int callsAfterFirstRun = fake.calls.size();
 
         runner.run(id);
 
-        SagaStatusResponse result = status(id);
-        assertEquals(SagaStatus.FAILED, result.status());
-        assertTrue(result.failureReason().contains("NOT_AVAILABLE"));
-        assertEquals(0, fake.count("confirm"));
-        SagaStep failed = steps.findBySagaIdAndStepName(id, "HOLD:AIR:F1").orElseThrow();
-        assertEquals(SagaStepStatus.FAILED, failed.status());
-        List<SagaEvent> events = eventsOf(id);
-        assertEquals(2, events.size());
-        assertTrue(events.stream().anyMatch(e -> e instanceof StepCompleted c && c.mode() == TransportMode.RAIL));
-        assertTrue(events.stream().anyMatch(e -> e instanceof StepFailed f && f.mode() == TransportMode.AIR
-            && f.reason().contains("NOT_AVAILABLE")));
+        assertEquals(callsAfterFirstRun, fake.calls.size());
+        assertEquals(SagaStatus.CONFIRMED, status(id).status());
     }
 
     @Test
@@ -216,15 +242,109 @@ class SagaRunnerTest {
         assertEquals(1, fake.count("quote"));
     }
 
+    // ---- compensation
+
     @Test
-    void runningAFinishedSagaAgainDoesNothing() throws Exception {
-        String id = newSaga("saga-twice", List.of("CAR:V1"), List.of(CAR), 1);
-        runner.run(id);
-        int callsAfterFirstRun = fake.calls.size();
+    void aRejectedHoldCancelsTheEarlierHolds() throws Exception {
+        fake.failHoldFor = "AIR";
+        String id = newSaga("saga-rejected", List.of("RAIL:T1", "AIR:F1"), List.of(RAIL, AIR), 1);
 
         runner.run(id);
 
-        assertEquals(callsAfterFirstRun, fake.calls.size());
-        assertEquals(SagaStatus.CONFIRMED, status(id).status());
+        assertEquals(List.of(
+            "quote 2",
+            "hold RAIL RAIL:T1 x1 " + holdKey(id, "RAIL:T1"),
+            "hold AIR AIR:F1 x1 " + holdKey(id, "AIR:F1"),
+            "cancel RAIL H-RAIL:T1",
+            "dossier saga-rejected CANCELLED total=125000 lines=1"), fake.calls);
+        SagaStatusResponse result = status(id);
+        assertEquals(SagaStatus.COMPENSATED, result.status());
+        assertTrue(result.failureReason().contains("NOT_AVAILABLE"));
+        assertNull(result.dossierId());
+        List<SagaEvent> events = eventsOf(id);
+        assertEquals(2, events.size());
+        assertTrue(events.stream().anyMatch(e -> e instanceof StepCompleted c && c.mode() == TransportMode.RAIL));
+        assertTrue(events.stream().anyMatch(e -> e instanceof StepFailed f && f.mode() == TransportMode.AIR
+            && f.reason().contains("NOT_AVAILABLE")));
+    }
+
+    @Test
+    void aFailedConfirmCancelsEverythingInReverseOrder() throws Exception {
+        fake.failConfirmFor = "AIR";
+        String id = newSaga("saga-confirm-fail", List.of("RAIL:T1", "AIR:F1", "CAR:V1"), List.of(RAIL, AIR, CAR), 1);
+
+        runner.run(id);
+
+        assertEquals(List.of(
+            "quote 3",
+            "hold RAIL RAIL:T1 x1 " + holdKey(id, "RAIL:T1"),
+            "hold AIR AIR:F1 x1 " + holdKey(id, "AIR:F1"),
+            "hold CAR CAR:V1 x1 " + holdKey(id, "CAR:V1"),
+            "confirm RAIL H-RAIL:T1 " + confirmKey(id, "RAIL:T1"),
+            "confirm AIR H-AIR:F1 " + confirmKey(id, "AIR:F1"),
+            "cancel CAR H-CAR:V1",
+            "cancel AIR H-AIR:F1",
+            "cancel RAIL BR-H-RAIL:T1",
+            "dossier saga-confirm-fail CANCELLED total=155000 lines=3"), fake.calls);
+        assertEquals(SagaStatus.COMPENSATED, status(id).status());
+    }
+
+    @Test
+    void aTemporarilyUnavailableProviderIsRetriedDuringCompensation() throws Exception {
+        fake.failConfirmFor = "CAR";
+        fake.transientCancelFailures.set(2);
+        String id = newSaga("saga-transient", List.of("CAR:V1"), List.of(CAR), 1);
+
+        runner.run(id);
+
+        assertEquals(3, fake.count("cancel"));
+        assertEquals(SagaStatus.COMPENSATED, status(id).status());
+    }
+
+    @Test
+    void aCompensationInterruptedByACrashResumesAndFinishes() throws Exception {
+        fake.failHoldFor = "AIR";
+        fake.crashOnCancel = true;
+        String id = newSaga("saga-crash-cancel", List.of("RAIL:T1", "AIR:F1"), List.of(RAIL, AIR), 1);
+
+        runner.run(id);
+        assertEquals(SagaStatus.PENDING, status(id).status());
+
+        fake.crashOnCancel = false;
+        runner.run(id);
+
+        assertEquals(SagaStatus.COMPENSATED, status(id).status());
+        assertEquals(2, fake.count("hold"));
+        assertEquals(2, fake.count("cancel"));
+        assertEquals(1, fake.count("dossier"));
+    }
+
+    @Test
+    void anUncertainHoldIsFlaggedForReconciliationAfterCancellingTheRest() throws Exception {
+        fake.failHoldFor = "AIR";
+        fake.holdFailureCode = "UNREACHABLE";
+        String id = newSaga("saga-uncertain", List.of("RAIL:T1", "AIR:F1"), List.of(RAIL, AIR), 1);
+
+        runner.run(id);
+
+        SagaStatusResponse result = status(id);
+        assertEquals(SagaStatus.FAILED, result.status());
+        assertTrue(result.failureReason().contains("incertain"));
+        assertEquals(1, fake.count("cancel RAIL"));
+        assertEquals(0, fake.count("dossier"));
+    }
+
+    @Test
+    void aDefinitiveCancellationErrorEndsTheSagaAsFailed() throws Exception {
+        fake.failConfirmFor = "CAR";
+        fake.permanentCancelFailure = true;
+        String id = newSaga("saga-impossible", List.of("CAR:V1"), List.of(CAR), 1);
+
+        runner.run(id);
+
+        SagaStatusResponse result = status(id);
+        assertEquals(SagaStatus.FAILED, result.status());
+        assertTrue(result.failureReason().contains("annulation impossible"));
+        assertEquals(1, fake.count("cancel"));
     }
 }

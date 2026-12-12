@@ -44,6 +44,9 @@ public class SagaInstance {
     @Column(name = "failure_reason", length = 512)
     private String failureReason;
 
+    /** Vrai dès qu'un échec impose d'annuler ce qui a été réservé ; la compensation se poursuit même après un redémarrage. */
+    private Boolean compensating;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
@@ -79,6 +82,26 @@ public class SagaInstance {
 
     SagaStatus status() {
         return status;
+    }
+
+    boolean isCompensating() {
+        return Boolean.TRUE.equals(compensating);
+    }
+
+    String failureReason() {
+        return failureReason;
+    }
+
+    void beginCompensation(String reason, Instant now) {
+        this.compensating = Boolean.TRUE;
+        this.failureReason = reason == null ? null : reason.substring(0, Math.min(reason.length(), 500));
+        this.updatedAt = now;
+    }
+
+    /** Tout ce qui avait été réservé est annulé. Le dossier annulé n'est pas exposé : dossierId reste réservé à CONFIRMED. */
+    void markCompensated(Instant now) {
+        this.status = SagaStatus.COMPENSATED;
+        this.updatedAt = now;
     }
 
     void markConfirmed(String dossierId, Instant now) {

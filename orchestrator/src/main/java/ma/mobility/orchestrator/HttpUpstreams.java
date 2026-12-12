@@ -120,11 +120,11 @@ class HttpUpstreams implements ProviderGateway, PricingGateway, BookingGateway {
     public record DossierCreated(String dossierId) {}
 
     @Override
-    public String createDossier(String sagaId, long totalMinor, List<DossierLineView> lines) {
+    public String createDossier(String sagaId, String status, long totalMinor, List<DossierLineView> lines) {
         DossierCreated response = call("BOOKING", "createDossier", () -> client.post()
             .uri(bookingUrl + "/v1/dossiers")
             .contentType(MediaType.APPLICATION_JSON)
-            .body(new DossierBody(sagaId, "CONFIRMED", totalMinor, lines))
+            .body(new DossierBody(sagaId, status, totalMinor, lines))
             .retrieve()
             .body(DossierCreated.class));
         if (response == null || response.dossierId() == null || response.dossierId().isBlank()) {
