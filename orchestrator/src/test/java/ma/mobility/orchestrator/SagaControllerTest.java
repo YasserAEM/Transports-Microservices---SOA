@@ -173,4 +173,21 @@ class SagaControllerTest {
         SagaStarted started = (SagaStarted) events.get(0);
         assertEquals(List.of("RAIL:T1"), started.offerIds());
     }
+
+    @Test
+    void theDemoHeaderIsIgnoredWithoutTheDemoProfile() throws Exception {
+        String json = mvc.perform(start("key-demo-ignored", BODY).header("X-Demo-Fail-At", "CONFIRM_AIR"))
+            .andExpect(status().isAccepted()).andReturn().getResponse().getContentAsString();
+        String sagaId = JsonPath.read(json, "$.sagaId");
+
+        assertEquals(null, repository.findById(sagaId).orElseThrow().demoFailAt());
+    }
+
+    @Test
+    void moreThanNinePassengersAreRejected() throws Exception {
+        String passengers = String.join(",", java.util.Collections.nCopies(10, "{\"firstName\":\"S\",\"lastName\":\"A\"}"));
+        mvc.perform(start("key-ten-passengers", "{\"offerIds\":[\"RAIL:T1\"],\"passengers\":[" + passengers + "]}"))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+    }
 }

@@ -47,6 +47,10 @@ public class SagaInstance {
     /** Vrai dès qu'un échec impose d'annuler ce qui a été réservé ; la compensation se poursuit même après un redémarrage. */
     private Boolean compensating;
 
+    /** Échec forcé de démonstration (par exemple CONFIRM_AIR), ou null. Voir {@link DemoMode}. */
+    @Column(name = "demo_fail_at", length = 32)
+    private String demoFailAt;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
@@ -58,6 +62,12 @@ public class SagaInstance {
 
     SagaInstance(String sagaId, String idempotencyKey, String requestHash, String requestJson, String userId,
                  Instant now) {
+        this(sagaId, idempotencyKey, requestHash, requestJson, userId, null, now);
+    }
+
+    SagaInstance(String sagaId, String idempotencyKey, String requestHash, String requestJson, String userId,
+                 String demoFailAt, Instant now) {
+        this.demoFailAt = demoFailAt;
         this.sagaId = sagaId;
         this.idempotencyKey = idempotencyKey;
         this.requestHash = requestHash;
@@ -82,6 +92,10 @@ public class SagaInstance {
 
     SagaStatus status() {
         return status;
+    }
+
+    String demoFailAt() {
+        return demoFailAt;
     }
 
     boolean isCompensating() {

@@ -26,7 +26,7 @@ import org.springframework.context.annotation.Primary;
 
 @SpringBootTest(properties = {"spring.datasource.url=jdbc:h2:mem:orchestrator-runner",
     "orchestrator.runner.enabled=false", "orchestrator.outbox.relay-enabled=false",
-    "orchestrator.compensation.retry-delay-ms=0"})
+    "orchestrator.compensation.retry-delay-ms=0", "spring.profiles.active=demo"})
 class SagaRunnerTest {
     private static final Offer RAIL = offer("RAIL:T1", TransportMode.RAIL, 5000);
     private static final Offer AIR = offer("AIR:F1", TransportMode.AIR, 120000);
@@ -346,5 +346,49 @@ class SagaRunnerTest {
         assertEquals(SagaStatus.FAILED, result.status());
         assertTrue(result.failureReason().contains("annulation impossible"));
         assertEquals(1, fake.count("cancel"));
+    }
+
+    // ---- échec forcé de démonstration (profil demo)
+
+    private String newDemoSaga(String sagaId, String failAt, List<String> offerIds, List<Offer> offers)
+            throws Exception {
+        SagaRequest request = new SagaRequest(offerIds, List.of(new Passenger("Sara", "Alami")), offers);
+        sagas.save(new SagaInstance(sagaId, "key-" + sagaId, "hash", mapper.writeValueAsString(request), "user",
+            failAt, Instant.now()));
+        return sagaId;
+    }
+
+    @Test
+    void aSimulatedConfirmFailureCancelsTheTrainAlreadyConfirmed() throws Exception {
+        String id = newDemoSaga("saga-demo-confirm", "CONFIRM_AIR", List.of("RAIL:T1", "AIR:F1", "CAR:V1"),
+            List.of(RAIL, AIR, CAR));
+
+        runner.run(id);
+
+        assertEquals(List.of(
+            "quote 3",
+            "hold RAIL RAIL:T1 x1 " + holdKey(id, "RAIL:T1"),
+            "hold AIR AIR:F1 x1 " + holdKey(id, "AIR:F1"),
+            "hold CAR CAR:V1 x1 " + holdKey(id, "CAR:V1"),
+            "confirm RAIL H-RAIL:T1 " + confirmKey(id, "RAIL:T1"),
+            "cancel CAR H-CAR:V1",
+            "cancel AIR H-AIR:F1",
+            "cancel RAIL BR-H-RAIL:T1",
+            "dossier saga-demo-confirm CANCELLED total=155000 lines=3"), fake.calls);
+        SagaStatusResponse result = status(id);
+        assertEquals(SagaStatus.COMPENSATED, result.status());
+        assertTrue(result.failureReason().contains("échec simulé"));
+    }
+
+    @Test
+    void aSimulatedHoldFailureCancelsTheEarlierHold() throws Exception {
+        String id = newDemoSaga("saga-demo-hold", "HOLD_AIR", List.of("RAIL:T1", "AIR:F1"), List.of(RAIL, AIR));
+
+        runner.run(id);
+
+        assertEquals(1, fake.count("hold RAIL"));
+        assertEquals(0, fake.count("hold AIR"));
+        assertEquals(1, fake.count("cancel RAIL H-RAIL:T1"));
+        assertEquals(SagaStatus.COMPENSATED, status(id).status());
     }
 }

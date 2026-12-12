@@ -9,7 +9,7 @@ Orchestrateur de saga de réservation multimodale (phase C). Contrat d'entrée :
 | 5. Chemin nominal : devis, holds, confirms, dossier (`SagaRunner`) | fait |
 | 6. Événements (outbox) : SagaStarted, StepCompleted, StepFailed | fait |
 | 7. Compensation : annulation en ordre inverse, reprises, dossier CANCELLED | fait |
-| 8. Échec forcé de démonstration | à faire |
+| 8. Échec forcé de démonstration (`X-Demo-Fail-At`, profil `demo`) | fait |
 | 9. Résilience | à faire |
 
 Port hôte 8089, adresse Docker `http://orchestrator:8080`.

@@ -44,6 +44,7 @@ class SagaRunner {
     private final SagaRepository sagas;
     private final SagaStepRepository steps;
     private final SagaJournal journal;
+    private final DemoMode demo;
     private final ProviderGateway providers;
     private final PricingGateway pricing;
     private final BookingGateway booking;
@@ -55,7 +56,8 @@ class SagaRunner {
     private final long retryDelayMs;
     private final Set<String> running = ConcurrentHashMap.newKeySet();
 
-    SagaRunner(SagaRepository sagas, SagaStepRepository steps, SagaJournal journal, ProviderGateway providers,
+    SagaRunner(SagaRepository sagas, SagaStepRepository steps, SagaJournal journal, DemoMode demo,
+               ProviderGateway providers,
                PricingGateway pricing, BookingGateway booking, ObjectMapper mapper, ExecutorService sagaExecutor,
                Clock clock,
                @Value("${orchestrator.runner.enabled:true}") boolean enabled,
@@ -64,6 +66,7 @@ class SagaRunner {
         this.sagas = sagas;
         this.steps = steps;
         this.journal = journal;
+        this.demo = demo;
         this.providers = providers;
         this.pricing = pricing;
         this.booking = booking;
@@ -136,6 +139,7 @@ class SagaRunner {
             SagaRequest request = mapper.readValue(saga.requestJson(), SagaRequest.class);
             List<Offer> offers = selectOffers(request);
             int passengers = request.passengers().size();
+            String failAt = demo.enabled() ? saga.demoFailAt() : null;
 
             List<QuoteLine> quoteLines = new ArrayList<>();
             for (Offer offer : offers) {
@@ -148,15 +152,21 @@ class SagaRunner {
             Map<String, String> holds = new LinkedHashMap<>();
             for (Offer offer : offers) {
                 holds.put(offer.offerId(), step(sagaId, "HOLD:" + offer.offerId(), offer.mode(), "HOLD",
-                    () -> providers.hold(offer.mode(), offer.offerId(), quantity(offer.mode(), passengers),
-                        sagaId + ":HOLD:" + offer.offerId())));
+                    () -> {
+                        simulateFailure(failAt, "HOLD", offer.mode());
+                        return providers.hold(offer.mode(), offer.offerId(), quantity(offer.mode(), passengers),
+                            sagaId + ":HOLD:" + offer.offerId());
+                    }));
             }
 
             Map<String, String> bookings = new LinkedHashMap<>();
             for (Offer offer : offers) {
                 bookings.put(offer.offerId(), step(sagaId, "CONFIRM:" + offer.offerId(), offer.mode(), "CONFIRM",
-                    () -> providers.confirm(offer.mode(), holds.get(offer.offerId()),
-                        sagaId + ":CONFIRM:" + offer.offerId())));
+                    () -> {
+                        simulateFailure(failAt, "CONFIRM", offer.mode());
+                        return providers.confirm(offer.mode(), holds.get(offer.offerId()),
+                            sagaId + ":CONFIRM:" + offer.offerId());
+                    }));
             }
 
             List<DossierLineView> lines = new ArrayList<>();
@@ -176,6 +186,14 @@ class SagaRunner {
             compensate(saga);
         } catch (JsonProcessingException e) {
             fail(saga, "demande illisible");
+        }
+    }
+
+    /** Échec de démonstration (profil demo) : refus définitif simulé, sans appeler le fournisseur. */
+    private static void simulateFailure(String failAt, String phase, TransportMode mode) {
+        if (failAt != null && failAt.equals(phase + "_" + mode.name())) {
+            throw new UpstreamException(mode.name(), phase.toLowerCase(), 409, "NOT_AVAILABLE",
+                "échec simulé par " + DemoMode.HEADER + "=" + failAt);
         }
     }
 

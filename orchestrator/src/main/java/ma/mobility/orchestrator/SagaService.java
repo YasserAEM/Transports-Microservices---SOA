@@ -31,7 +31,7 @@ class SagaService {
         this.creator = creator;
     }
 
-    SagaAccepted start(String idempotencyKey, String userId, SagaRequest request) {
+    SagaAccepted start(String idempotencyKey, String userId, String demoFailAt, SagaRequest request) {
         String json = toJson(request);
         String hash = sha256(json);
         SagaInstance saga = sagas.findByIdempotencyKey(idempotencyKey).orElse(null);
@@ -39,7 +39,7 @@ class SagaService {
         if (saga == null) {
             try {
                 saga = creator.create(new SagaInstance("saga-" + UUID.randomUUID(), idempotencyKey, hash, json,
-                    userId, clock.instant()), request.offerIds());
+                    userId, demoFailAt, clock.instant()), request.offerIds());
                 created = true;
             } catch (DataIntegrityViolationException race) {
                 saga = sagas.findByIdempotencyKey(idempotencyKey).orElseThrow(() -> race);

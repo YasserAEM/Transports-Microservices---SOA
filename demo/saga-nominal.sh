@@ -17,11 +17,11 @@ TOKEN="$(curl -s -X POST "$GW/v1/auth/token" -H "$JSON" \
 search() { # $1 destination, $2 mode
   curl -s -G "$GW/v1/search" -H "Authorization: Bearer $TOKEN" --data-urlencode origin=Casablanca \
     --data-urlencode destination="$1" --data-urlencode date="$DATE" --data-urlencode modes="$2" \
-    | sed -n 's/.*"offers":\[\(.*\)\],"unavailableModes".*/\1/p' | grep -o '{[^{}]*}' | head -1
+    | sed -n 's/.*"offers":\[\(.*\)\],"unavailableModes".*/\1/p' | grep -o '{[^{}]*}' | grep -v '"available":0}' | head -1
 }
 RAIL="$(search Rabat RAIL)"; CAR="$(search Rabat CAR)"; AIR="$(search Paris AIR)"
 for pair in "RAIL:$RAIL" "CAR:$CAR" "AIR:$AIR"; do
-  [ -n "${pair#*:}" ] || { echo "Aucune offre ${pair%%:*} le $DATE : les bridges ont-ils fini de démarrer ?"; exit 1; }
+  [ -n "${pair#*:}" ] || { echo "Aucune offre ${pair%%:*} disponible le $DATE : bridges pas prêts, ou stock de démonstration épuisé (réinitialise avec : docker compose down -v puis docker compose up -d)."; exit 1; }
 done
 id_of() { echo "$1" | sed -n 's/.*"offerId":"\([^"]*\)".*/\1/p'; }
 BODY="{\"offerIds\":[\"$(id_of "$RAIL")\",\"$(id_of "$CAR")\",\"$(id_of "$AIR")\"],\"passengers\":[{\"firstName\":\"Sara\",\"lastName\":\"Alami\"}],\"offers\":[$RAIL,$CAR,$AIR]}"
