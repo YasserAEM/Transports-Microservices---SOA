@@ -26,7 +26,8 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
-@SpringBootTest(properties = "spring.datasource.url=jdbc:h2:mem:orchestrator-controller")
+@SpringBootTest(properties = {"spring.datasource.url=jdbc:h2:mem:orchestrator-controller",
+    "orchestrator.runner.enabled=false"})
 @AutoConfigureMockMvc
 class SagaControllerTest {
     private static final String BODY =

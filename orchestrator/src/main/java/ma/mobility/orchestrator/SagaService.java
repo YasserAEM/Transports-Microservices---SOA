@@ -12,8 +12,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 
 /**
- * Étape 4 : les sagas sont persistées. Elles restent PENDING : l'exécution (devis, holds, confirms, dossier) arrive
- * à l'étape 5. Pas de @Transactional ici volontairement : si deux requêtes identiques arrivent ensemble, la
+ * Les sagas sont persistées, puis confiées au {@link SagaRunner} (exécution en arrière-plan). Pas de @Transactional ici volontairement : si deux requêtes identiques arrivent ensemble, la
  * contrainte d'unicité fait échouer l'une des deux insertions, et on relit alors la saga déjà créée.
  */
 @Service
@@ -21,27 +20,34 @@ class SagaService {
     private final SagaRepository sagas;
     private final ObjectMapper mapper;
     private final Clock clock;
+    private final SagaRunner runner;
 
-    SagaService(SagaRepository sagas, ObjectMapper mapper, Clock clock) {
+    SagaService(SagaRepository sagas, ObjectMapper mapper, Clock clock, SagaRunner runner) {
         this.sagas = sagas;
         this.mapper = mapper;
         this.clock = clock;
+        this.runner = runner;
     }
 
     SagaAccepted start(String idempotencyKey, String userId, SagaRequest request) {
         String json = toJson(request);
         String hash = sha256(json);
         SagaInstance saga = sagas.findByIdempotencyKey(idempotencyKey).orElse(null);
+        boolean created = false;
         if (saga == null) {
             try {
                 saga = sagas.saveAndFlush(new SagaInstance("saga-" + UUID.randomUUID(), idempotencyKey, hash, json,
                     userId, clock.instant()));
+                created = true;
             } catch (DataIntegrityViolationException race) {
                 saga = sagas.findByIdempotencyKey(idempotencyKey).orElseThrow(() -> race);
             }
         }
         if (!saga.requestHash().equals(hash)) {
             throw new SagaConflictException("Cette Idempotency-Key a déjà servi pour une demande différente");
+        }
+        if (created) {
+            runner.submit(saga.sagaId());
         }
         return new SagaAccepted(saga.sagaId());
     }

@@ -184,6 +184,11 @@ services:
       OTEL_SERVICE_NAME: orchestrator
       SPRING_DATASOURCE_URL: "jdbc:h2:file:/data/orchestrator;WRITE_DELAY=0"
       SPRING_RABBITMQ_HOST: rabbitmq
+      ORCHESTRATOR_UPSTREAMS_RAIL: http://rail-bridge:8080
+      ORCHESTRATOR_UPSTREAMS_AIR: http://air-bridge:8080
+      ORCHESTRATOR_UPSTREAMS_CARSHARING: http://carsharing-service:8080
+      ORCHESTRATOR_UPSTREAMS_PRICING: http://pricing-service:8080
+      ORCHESTRATOR_UPSTREAMS_BOOKING: http://booking-service:8080
     depends_on:
       rabbitmq:
         condition: service_healthy

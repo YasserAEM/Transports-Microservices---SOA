@@ -81,6 +81,18 @@ public class SagaInstance {
         return status;
     }
 
+    void markConfirmed(String dossierId, Instant now) {
+        this.status = SagaStatus.CONFIRMED;
+        this.dossierId = dossierId;
+        this.updatedAt = now;
+    }
+
+    void markFailed(String reason, Instant now) {
+        this.status = SagaStatus.FAILED;
+        this.failureReason = reason == null ? null : reason.substring(0, Math.min(reason.length(), 500));
+        this.updatedAt = now;
+    }
+
     SagaStatusResponse toResponse() {
         return new SagaStatusResponse(sagaId, status, dossierId, failureReason);
     }
