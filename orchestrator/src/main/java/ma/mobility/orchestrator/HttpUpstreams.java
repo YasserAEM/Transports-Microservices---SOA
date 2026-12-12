@@ -2,6 +2,10 @@ package ma.mobility.orchestrator;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
+import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import java.net.http.HttpClient;
 import java.time.Duration;
 import java.util.EnumMap;
@@ -12,6 +16,8 @@ import ma.mobility.canonical.ConfirmResponse;
 import ma.mobility.canonical.HoldRequest;
 import ma.mobility.canonical.HoldResponse;
 import ma.mobility.canonical.TransportMode;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
@@ -26,8 +32,11 @@ import org.springframework.web.client.RestClientResponseException;
  */
 @Component
 class HttpUpstreams implements ProviderGateway, PricingGateway, BookingGateway {
+    private static final Logger log = LoggerFactory.getLogger(HttpUpstreams.class);
+
     private final RestClient client;
     private final ObjectMapper mapper;
+    private final CircuitBreakerRegistry breakers;
     private final Map<TransportMode, String> providers = new EnumMap<>(TransportMode.class);
     private final String pricingUrl;
     private final String bookingUrl;
@@ -39,8 +48,25 @@ class HttpUpstreams implements ProviderGateway, PricingGateway, BookingGateway {
                   @Value("${orchestrator.upstreams.pricing}") String pricing,
                   @Value("${orchestrator.upstreams.booking}") String booking,
                   @Value("${orchestrator.http.connect-timeout-ms:2000}") long connectTimeoutMs,
-                  @Value("${orchestrator.http.read-timeout-ms:15000}") long readTimeoutMs) {
+                  @Value("${orchestrator.http.read-timeout-ms:15000}") long readTimeoutMs,
+                  @Value("${orchestrator.circuit.window-size:10}") int windowSize,
+                  @Value("${orchestrator.circuit.minimum-calls:5}") int minimumCalls,
+                  @Value("${orchestrator.circuit.wait-open-ms:10000}") long waitOpenMs) {
         this.mapper = mapper;
+        // Un circuit par service distant. Seules les pannes d'infrastructure (réseau, délai, 5xx) comptent : un refus
+        // métier (409 NOT_AVAILABLE) ou une erreur de requête (4xx) ne mesure pas la santé du partenaire.
+        this.breakers = CircuitBreakerRegistry.of(CircuitBreakerConfig.custom()
+            .slidingWindowType(CircuitBreakerConfig.SlidingWindowType.COUNT_BASED)
+            .slidingWindowSize(windowSize)
+            .minimumNumberOfCalls(minimumCalls)
+            .failureRateThreshold(50)
+            .waitDurationInOpenState(Duration.ofMillis(waitOpenMs))
+            .permittedNumberOfCallsInHalfOpenState(2)
+            .recordException(HttpUpstreams::isInfrastructureFailure)
+            .build());
+        this.breakers.getEventPublisher().onEntryAdded(added -> added.getAddedEntry().getEventPublisher()
+            .onStateTransition(change -> log.warn("Circuit {} : {}", change.getCircuitBreakerName(),
+                change.getStateTransition())));
         this.providers.put(TransportMode.RAIL, rail);
         this.providers.put(TransportMode.AIR, air);
         this.providers.put(TransportMode.CAR, carsharing);
@@ -136,13 +162,21 @@ class HttpUpstreams implements ProviderGateway, PricingGateway, BookingGateway {
     // ---- traduction des erreurs HTTP
 
     private <T> T call(String target, String operation, Supplier<T> action) {
+        CircuitBreaker breaker = breakers.circuitBreaker(target);
         try {
-            return action.get();
+            return breaker.executeSupplier(action);
+        } catch (CallNotPermittedException open) {
+            throw new UpstreamException(target, operation, 0, "CIRCUIT_OPEN", "circuit ouvert, appel différé");
         } catch (RestClientResponseException e) {
             throw new UpstreamException(target, operation, e.getStatusCode().value(), errorCode(e), null);
         } catch (ResourceAccessException e) {
             throw new UpstreamException(target, operation, 0, "UNREACHABLE", e.getMessage());
         }
+    }
+
+    private static boolean isInfrastructureFailure(Throwable error) {
+        return error instanceof ResourceAccessException
+            || (error instanceof RestClientResponseException response && response.getStatusCode().is5xxServerError());
     }
 
     private String errorCode(RestClientResponseException e) {

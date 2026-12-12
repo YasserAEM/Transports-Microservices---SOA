@@ -26,7 +26,7 @@ import org.springframework.context.annotation.Primary;
 
 @SpringBootTest(properties = {"spring.datasource.url=jdbc:h2:mem:orchestrator-runner",
     "orchestrator.runner.enabled=false", "orchestrator.outbox.relay-enabled=false",
-    "orchestrator.compensation.retry-delay-ms=0", "spring.profiles.active=demo"})
+    "orchestrator.retry.initial-delay-ms=0", "spring.profiles.active=demo"})
 class SagaRunnerTest {
     private static final Offer RAIL = offer("RAIL:T1", TransportMode.RAIL, 5000);
     private static final Offer AIR = offer("AIR:F1", TransportMode.AIR, 120000);
@@ -46,6 +46,7 @@ class SagaRunnerTest {
         final List<String> calls = new CopyOnWriteArrayList<>();
         volatile String failHoldFor;
         volatile String holdFailureCode = "NOT_AVAILABLE";
+        final AtomicInteger transientHoldFailures = new AtomicInteger();
         volatile String failConfirmFor;
         volatile boolean crashOnDossier;
         volatile boolean crashOnCancel;
@@ -56,6 +57,7 @@ class SagaRunnerTest {
             calls.clear();
             failHoldFor = null;
             holdFailureCode = "NOT_AVAILABLE";
+            transientHoldFailures.set(0);
             failConfirmFor = null;
             crashOnDossier = false;
             crashOnCancel = false;
@@ -70,9 +72,16 @@ class SagaRunnerTest {
         @Override
         public String hold(TransportMode mode, String offerId, int quantity, String idempotencyKey) {
             calls.add("hold " + mode + " " + offerId + " x" + quantity + " key=" + idempotencyKey);
+            if (transientHoldFailures.getAndDecrement() > 0) {
+                throw new UpstreamException(mode.name(), "hold", 503, "JOURNAL_UNAVAILABLE", null);
+            }
             if (mode.name().equals(failHoldFor)) {
-                boolean unreachable = "UNREACHABLE".equals(holdFailureCode);
-                throw new UpstreamException(mode.name(), "hold", unreachable ? 0 : 409, holdFailureCode, null);
+                int httpStatus = switch (holdFailureCode) {
+                    case "UNREACHABLE" -> 0;
+                    case "OUTCOME_UNCERTAIN" -> 503;
+                    default -> 409;
+                };
+                throw new UpstreamException(mode.name(), "hold", httpStatus, holdFailureCode, null);
             }
             return "H-" + offerId;
         }
@@ -390,5 +399,68 @@ class SagaRunnerTest {
         assertEquals(0, fake.count("hold AIR"));
         assertEquals(1, fake.count("cancel RAIL H-RAIL:T1"));
         assertEquals(SagaStatus.COMPENSATED, status(id).status());
+    }
+
+    // ---- reprises de la phase aller
+
+    @Test
+    void aTemporarilyUnavailableJournalIsRetriedWithTheSameKey() throws Exception {
+        fake.transientHoldFailures.set(2);
+        String id = newSaga("saga-retry-hold", List.of("CAR:V1"), List.of(CAR), 1);
+
+        runner.run(id);
+
+        assertEquals(SagaStatus.CONFIRMED, status(id).status());
+        assertEquals(3, fake.count("hold CAR CAR:V1 x1 " + holdKey(id, "CAR:V1")));
+        assertEquals(0, fake.count("cancel"));
+        List<SagaEvent> events = eventsOf(id);
+        assertTrue(events.stream().noneMatch(event -> event instanceof StepFailed));
+    }
+
+    @Test
+    void anUnreachableProviderStopsAfterTheAllowedAttempts() throws Exception {
+        fake.failHoldFor = "AIR";
+        fake.holdFailureCode = "UNREACHABLE";
+        String id = newSaga("saga-unreachable", List.of("RAIL:T1", "AIR:F1"), List.of(RAIL, AIR), 1);
+
+        runner.run(id);
+
+        assertEquals(3, fake.count("hold AIR"));
+        List<SagaEvent> failures = eventsOf(id).stream().filter(event -> event instanceof StepFailed).toList();
+        assertEquals(1, failures.size());
+    }
+
+    @Test
+    void anUncertainOutcomeIsNeverRetried() throws Exception {
+        fake.failHoldFor = "AIR";
+        fake.holdFailureCode = "OUTCOME_UNCERTAIN";
+        String id = newSaga("saga-outcome-uncertain", List.of("RAIL:T1", "AIR:F1"), List.of(RAIL, AIR), 1);
+
+        runner.run(id);
+
+        assertEquals(1, fake.count("hold AIR"));
+        SagaStatusResponse result = status(id);
+        assertEquals(SagaStatus.FAILED, result.status());
+        assertTrue(result.failureReason().contains("incertain"));
+    }
+
+    @Test
+    void retryClassificationFollowsTheProviderContract() {
+        assertTrue(SagaRunner.isRetryable(new UpstreamException("AIR", "hold", 0, "UNREACHABLE", null)));
+        assertTrue(SagaRunner.isRetryable(new UpstreamException("AIR", "hold", 409, "REQUEST_IN_PROGRESS", null)));
+        assertTrue(SagaRunner.isRetryable(new UpstreamException("AIR", "confirm", 503, "JOURNAL_UNAVAILABLE", null)));
+        assertTrue(SagaRunner.isRetryable(new UpstreamException("AIR", "cancel", 503, "PROVIDER_UNAVAILABLE", null)));
+        assertTrue(SagaRunner.isRetryable(new UpstreamException("PRICING", "quote", 502, "HTTP_502", null)));
+        assertTrue(SagaRunner.isRetryable(new UpstreamException("RAIL", "hold", 0, "CIRCUIT_OPEN", null)));
+        org.junit.jupiter.api.Assertions.assertFalse(SagaRunner.isRetryable(
+            new UpstreamException("AIR", "hold", 503, "OUTCOME_UNCERTAIN", null)));
+        org.junit.jupiter.api.Assertions.assertFalse(SagaRunner.isRetryable(
+            new UpstreamException("AIR", "hold", 409, "NOT_AVAILABLE", null)));
+        org.junit.jupiter.api.Assertions.assertFalse(SagaRunner.isRetryable(
+            new UpstreamException("AIR", "hold", 409, "IDEMPOTENCY_CONFLICT", null)));
+        org.junit.jupiter.api.Assertions.assertFalse(SagaRunner.isRetryable(
+            new UpstreamException("AIR", "hold", 503, "PROVIDER_UNAVAILABLE", null)));
+        org.junit.jupiter.api.Assertions.assertFalse(SagaRunner.isRetryable(
+            new UpstreamException("PRICING", "quote", 400, "INVALID_REQUEST", null)));
     }
 }

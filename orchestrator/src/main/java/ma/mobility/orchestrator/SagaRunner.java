@@ -31,15 +31,20 @@ import org.springframework.stereotype.Component;
  * distant et après la réponse, avec une clé d'idempotence stable ({@code sagaId:ÉTAPE:offerId}) : rejouer une saga
  * interrompue ne produit jamais un second hold ni un second dossier.
  *
- * Si une étape échoue, la saga passe en mode « compensation » (persisté) : tout ce qui a été réservé ou confirmé est
- * annulé en ordre inverse, chaque annulation étant rejouée tant que le fournisseur est momentanément indisponible.
- * La saga finit COMPENSATED (tout est annulé), ou FAILED (rien n'avait été réservé, ou une intervention est requise).
+ * Reprises : une seule couche, ici. Une erreur transitoire (réseau, délai, journal du pont indisponible, circuit
+ * ouvert) est rejouée avec la MÊME identité, un nombre borné de fois, avec une attente croissante. Un refus métier
+ * (NOT_AVAILABLE) et un résultat incertain (OUTCOME_UNCERTAIN) ne sont jamais rejoués : rejouer à l'aveugle risquerait
+ * d'engager des places en double.
+ *
+ * Si une étape échoue pour de bon, la saga passe en mode « compensation » (persisté) : tout ce qui a été réservé ou
+ * confirmé est annulé en ordre inverse. La saga finit COMPENSATED (tout est annulé), ou FAILED (rien n'avait été
+ * réservé, ou une intervention est requise).
  */
 @Component
 class SagaRunner {
     private static final Logger log = LoggerFactory.getLogger(SagaRunner.class);
-    private static final Set<String> TRANSIENT_CODES =
-        Set.of("PROVIDER_UNAVAILABLE", "JOURNAL_UNAVAILABLE", "REQUEST_IN_PROGRESS", "UNREACHABLE");
+    private static final Set<String> RETRYABLE_CODES =
+        Set.of("REQUEST_IN_PROGRESS", "JOURNAL_UNAVAILABLE", "CIRCUIT_OPEN", "UNREACHABLE");
 
     private final SagaRepository sagas;
     private final SagaStepRepository steps;
@@ -52,17 +57,20 @@ class SagaRunner {
     private final ExecutorService executor;
     private final Clock clock;
     private final boolean enabled;
-    private final int maxAttempts;
-    private final long retryDelayMs;
+    private final int forwardAttempts;
+    private final int compensationAttempts;
+    private final long initialDelayMs;
+    private final long maxDelayMs;
     private final Set<String> running = ConcurrentHashMap.newKeySet();
 
     SagaRunner(SagaRepository sagas, SagaStepRepository steps, SagaJournal journal, DemoMode demo,
-               ProviderGateway providers,
-               PricingGateway pricing, BookingGateway booking, ObjectMapper mapper, ExecutorService sagaExecutor,
-               Clock clock,
+               ProviderGateway providers, PricingGateway pricing, BookingGateway booking, ObjectMapper mapper,
+               ExecutorService sagaExecutor, Clock clock,
                @Value("${orchestrator.runner.enabled:true}") boolean enabled,
-               @Value("${orchestrator.compensation.max-attempts:5}") int maxAttempts,
-               @Value("${orchestrator.compensation.retry-delay-ms:1000}") long retryDelayMs) {
+               @Value("${orchestrator.retry.max-attempts:3}") int forwardAttempts,
+               @Value("${orchestrator.compensation.max-attempts:5}") int compensationAttempts,
+               @Value("${orchestrator.retry.initial-delay-ms:200}") long initialDelayMs,
+               @Value("${orchestrator.retry.max-delay-ms:2000}") long maxDelayMs) {
         this.sagas = sagas;
         this.steps = steps;
         this.journal = journal;
@@ -74,8 +82,10 @@ class SagaRunner {
         this.executor = sagaExecutor;
         this.clock = clock;
         this.enabled = enabled;
-        this.maxAttempts = Math.max(1, maxAttempts);
-        this.retryDelayMs = Math.max(0, retryDelayMs);
+        this.forwardAttempts = Math.max(1, forwardAttempts);
+        this.compensationAttempts = Math.max(1, compensationAttempts);
+        this.initialDelayMs = Math.max(0, initialDelayMs);
+        this.maxDelayMs = Math.max(this.initialDelayMs, maxDelayMs);
     }
 
     /** Lance la saga en arrière-plan (sans effet quand le runner est désactivé, par exemple dans les tests HTTP). */
@@ -146,13 +156,13 @@ class SagaRunner {
                 quoteLines.add(new QuoteLine(offer.offerId(), offer.mode(), offer.priceMinor(),
                     quantity(offer.mode(), passengers)));
             }
-            long total = Long.parseLong(step(sagaId, "QUOTE", null, null,
+            long total = Long.parseLong(step(sagaId, "QUOTE", null, null, forwardAttempts, false,
                 () -> String.valueOf(pricing.quoteTotalMinor(quoteLines))));
 
             Map<String, String> holds = new LinkedHashMap<>();
             for (Offer offer : offers) {
                 holds.put(offer.offerId(), step(sagaId, "HOLD:" + offer.offerId(), offer.mode(), "HOLD",
-                    () -> {
+                    forwardAttempts, false, () -> {
                         simulateFailure(failAt, "HOLD", offer.mode());
                         return providers.hold(offer.mode(), offer.offerId(), quantity(offer.mode(), passengers),
                             sagaId + ":HOLD:" + offer.offerId());
@@ -162,7 +172,7 @@ class SagaRunner {
             Map<String, String> bookings = new LinkedHashMap<>();
             for (Offer offer : offers) {
                 bookings.put(offer.offerId(), step(sagaId, "CONFIRM:" + offer.offerId(), offer.mode(), "CONFIRM",
-                    () -> {
+                    forwardAttempts, false, () -> {
                         simulateFailure(failAt, "CONFIRM", offer.mode());
                         return providers.confirm(offer.mode(), holds.get(offer.offerId()),
                             sagaId + ":CONFIRM:" + offer.offerId());
@@ -173,7 +183,7 @@ class SagaRunner {
             for (Offer offer : offers) {
                 lines.add(new DossierLineView(offer.mode(), holds.get(offer.offerId()), bookings.get(offer.offerId())));
             }
-            String dossierId = step(sagaId, "DOSSIER", null, null,
+            String dossierId = step(sagaId, "DOSSIER", null, null, forwardAttempts, false,
                 () -> booking.createDossier(sagaId, "CONFIRMED", total, lines));
 
             saga.markConfirmed(dossierId, clock.instant());
@@ -226,7 +236,7 @@ class SagaRunner {
                     continue;
                 }
                 TransportMode mode = hold.mode();
-                stepWithRetry(sagaId, "CANCEL:" + offerId, mode, () -> {
+                compensationStep(sagaId, "CANCEL:" + offerId, mode, () -> {
                     providers.cancel(mode, reference);
                     return reference;
                 });
@@ -245,12 +255,12 @@ class SagaRunner {
                 return;
             }
             long total = steps.findBySagaIdAndStepName(sagaId, "QUOTE")
-                .filter(step -> step.status() == SagaStepStatus.DONE)
-                .map(step -> Long.parseLong(step.reference()))
+                .filter(quote -> quote.status() == SagaStepStatus.DONE)
+                .map(quote -> Long.parseLong(quote.reference()))
                 .orElse(0L);
             String dossierId = null;
             try {
-                dossierId = stepWithRetry(sagaId, "DOSSIER_CANCELLED", null,
+                dossierId = compensationStep(sagaId, "DOSSIER_CANCELLED", null,
                     () -> booking.createDossier(sagaId, "CANCELLED", total, cancelled));
             } catch (CompensationImpossible e) {
                 log.warn("Saga {} : tout est annulé mais le dossier annulé n'a pas pu être créé : {}", sagaId,
@@ -270,37 +280,12 @@ class SagaRunner {
         return step != null && step.status() == SagaStepStatus.DONE;
     }
 
-    /** Un fournisseur momentanément indisponible ou injoignable se réessaie ; toute autre erreur est définitive. */
-    private static boolean isTransient(UpstreamException e) {
-        return e.status() == 0 || e.status() == 503 || TRANSIENT_CODES.contains(e.code());
-    }
-
-    /** Étape de compensation : réessayée sur erreur transitoire, abandonnée (puis reprise plus tard) au-delà. */
-    private String stepWithRetry(String sagaId, String name, TransportMode mode, Supplier<String> action) {
-        for (int attempt = 1; ; attempt++) {
-            try {
-                return step(sagaId, name, mode, null, action);
-            } catch (UpstreamException e) {
-                if (!isTransient(e)) {
-                    throw new CompensationImpossible(e.getMessage());
-                }
-                if (attempt >= maxAttempts) {
-                    throw new CompensationDeferred(e.getMessage());
-                }
-                pause();
-            }
-        }
-    }
-
-    private void pause() {
-        if (retryDelayMs == 0) {
-            return;
-        }
+    /** Étape de compensation : réessayée plus longtemps ; au-delà, la saga reste PENDING et sera reprise plus tard. */
+    private String compensationStep(String sagaId, String name, TransportMode mode, Supplier<String> action) {
         try {
-            Thread.sleep(retryDelayMs);
-        } catch (InterruptedException interrupted) {
-            Thread.currentThread().interrupt();
-            throw new CompensationDeferred("interrompu");
+            return step(sagaId, name, mode, null, compensationAttempts, true, action);
+        } catch (UpstreamException definitive) {
+            throw new CompensationImpossible(definitive.getMessage());
         }
     }
 
@@ -350,12 +335,37 @@ class SagaRunner {
         return mode == TransportMode.CAR ? 1 : passengers;
     }
 
+    // ---- étapes et reprises
+
+    /**
+     * Une erreur se rejoue seulement si l'opération est sûre à rejouer avec la même identité : réseau ou délai sans
+     * réponse, journal du pont momentanément indisponible, demande identique encore en cours, circuit ouvert. Pour
+     * le pricing et le booking (nos services, idempotents), toute erreur 5xx. PROVIDER_UNAVAILABLE ne se rejoue que
+     * pour une annulation (contrat des ponts). OUTCOME_UNCERTAIN et les refus métier ne se rejouent jamais.
+     */
+    static boolean isRetryable(UpstreamException e) {
+        if ("OUTCOME_UNCERTAIN".equals(e.code())) {
+            return false;
+        }
+        if (e.status() == 0 || RETRYABLE_CODES.contains(e.code())) {
+            return true;
+        }
+        if ("PROVIDER_UNAVAILABLE".equals(e.code())) {
+            return "cancel".equals(e.operation());
+        }
+        boolean internal = "PRICING".equals(e.target()) || "BOOKING".equals(e.target());
+        return internal && e.status() >= 500;
+    }
+
     /**
      * Exécute une étape : déjà DONE, on renvoie sa référence ; sinon écrite STARTED, appelée, puis DONE ou FAILED.
-     * {@code eventStep} (HOLD ou CONFIRM) déclenche l'événement StepCompleted / StepFailed, écrit dans la même
-     * transaction que l'issue de l'étape ; null pour les étapes sans événement (devis, dossier, annulations).
+     * Une erreur rejouable relance l'appel (même clé) jusqu'à {@code maxAttempts} ; l'événement StepFailed n'est
+     * émis que pour l'échec final. {@code eventStep} (HOLD ou CONFIRM) déclenche les événements StepCompleted /
+     * StepFailed, écrits dans la même transaction que l'issue de l'étape ; null pour les étapes sans événement.
+     * Avec {@code deferOnExhaustion}, des reprises épuisées laissent la saga PENDING plutôt que de la faire échouer.
      */
-    private String step(String sagaId, String name, TransportMode mode, String eventStep, Supplier<String> action) {
+    private String step(String sagaId, String name, TransportMode mode, String eventStep, int maxAttempts,
+                        boolean deferOnExhaustion, Supplier<String> action) {
         SagaStep step = steps.findBySagaIdAndStepName(sagaId, name).orElse(null);
         if (step != null && step.status() == SagaStepStatus.DONE) {
             return step.reference();
@@ -363,20 +373,48 @@ class SagaRunner {
         if (step == null) {
             step = new SagaStep(sagaId, name, mode, clock.instant());
         }
-        step.start(clock.instant());
-        steps.saveAndFlush(step);
+        for (int attempt = 1; ; attempt++) {
+            step.start(clock.instant());
+            steps.saveAndFlush(step);
+            try {
+                String reference = action.get();
+                SagaEvent event = eventStep == null ? null
+                    : StepCompleted.of(sagaId, Tracing.currentTraceId(), eventStep, mode, reference);
+                journal.stepDone(step, reference, clock.instant(), event);
+                return reference;
+            } catch (UpstreamException e) {
+                boolean retryable = isRetryable(e);
+                boolean willRetry = retryable && attempt < maxAttempts;
+                journal.stepFailed(step, e.getMessage(), e.code(), clock.instant(),
+                    willRetry ? null : failedEvent(sagaId, eventStep, mode, e));
+                if (willRetry) {
+                    log.warn("Saga {} étape {} : essai {}/{} en échec, nouvel essai : {}", sagaId, name, attempt,
+                        maxAttempts, e.getMessage());
+                    pause(attempt);
+                    continue;
+                }
+                if (retryable && deferOnExhaustion) {
+                    throw new CompensationDeferred(e.getMessage());
+                }
+                throw e;
+            } catch (RuntimeException e) {
+                journal.stepFailed(step, e.toString(), null, clock.instant(), failedEvent(sagaId, eventStep, mode, e));
+                throw e;
+            }
+        }
+    }
+
+    /** Attente croissante entre deux essais (doublée à chaque fois, plafonnée). */
+    private void pause(int attempt) {
+        long delay = Math.min(maxDelayMs, initialDelayMs << Math.min(attempt - 1, 20));
+        if (delay <= 0) {
+            return;
+        }
         try {
-            String reference = action.get();
-            SagaEvent event = eventStep == null ? null
-                : StepCompleted.of(sagaId, Tracing.currentTraceId(), eventStep, mode, reference);
-            journal.stepDone(step, reference, clock.instant(), event);
-            return reference;
-        } catch (UpstreamException e) {
-            journal.stepFailed(step, e.getMessage(), e.code(), clock.instant(), failedEvent(sagaId, eventStep, mode, e));
-            throw e;
-        } catch (RuntimeException e) {
-            journal.stepFailed(step, e.toString(), null, clock.instant(), failedEvent(sagaId, eventStep, mode, e));
-            throw e;
+            Thread.sleep(delay);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new CompensationDeferred("interrompu");
         }
     }
 
