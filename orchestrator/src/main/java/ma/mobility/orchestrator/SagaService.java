@@ -1,42 +1,71 @@
 package ma.mobility.orchestrator;
 
-import java.util.HashMap;
-import java.util.Map;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.Clock;
+import java.util.HexFormat;
 import java.util.UUID;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 
 /**
- * SQUELETTE (étape 3) : les sagas vivent en mémoire et restent PENDING. Elles sont remplacées à l'étape 4 par une
- * persistance JPA, puis à l'étape 5 par l'exécution réelle (devis, holds, confirms, dossier).
- * Ce qui est déjà définitif : le comportement idempotent de {@code POST /v1/sagas}.
+ * Étape 4 : les sagas sont persistées. Elles restent PENDING : l'exécution (devis, holds, confirms, dossier) arrive
+ * à l'étape 5. Pas de @Transactional ici volontairement : si deux requêtes identiques arrivent ensemble, la
+ * contrainte d'unicité fait échouer l'une des deux insertions, et on relit alors la saga déjà créée.
  */
 @Service
 class SagaService {
-    private final Map<String, StoredSaga> byKey = new HashMap<>();
-    private final Map<String, SagaStatusResponse> byId = new HashMap<>();
+    private final SagaRepository sagas;
+    private final ObjectMapper mapper;
+    private final Clock clock;
 
-    synchronized SagaAccepted start(String idempotencyKey, SagaRequest request) {
-        String fingerprint = request.toString();
-        StoredSaga existing = byKey.get(idempotencyKey);
-        if (existing != null) {
-            if (!existing.fingerprint().equals(fingerprint)) {
-                throw new SagaConflictException("Cette Idempotency-Key a déjà servi pour une demande différente");
-            }
-            return new SagaAccepted(existing.sagaId());
-        }
-        String sagaId = "saga-" + UUID.randomUUID();
-        byKey.put(idempotencyKey, new StoredSaga(sagaId, fingerprint));
-        byId.put(sagaId, new SagaStatusResponse(sagaId, SagaStatus.PENDING, null, null));
-        return new SagaAccepted(sagaId);
+    SagaService(SagaRepository sagas, ObjectMapper mapper, Clock clock) {
+        this.sagas = sagas;
+        this.mapper = mapper;
+        this.clock = clock;
     }
 
-    synchronized SagaStatusResponse find(String sagaId) {
-        SagaStatusResponse saga = byId.get(sagaId);
+    SagaAccepted start(String idempotencyKey, String userId, SagaRequest request) {
+        String json = toJson(request);
+        String hash = sha256(json);
+        SagaInstance saga = sagas.findByIdempotencyKey(idempotencyKey).orElse(null);
         if (saga == null) {
-            throw new SagaNotFoundException(sagaId);
+            try {
+                saga = sagas.saveAndFlush(new SagaInstance("saga-" + UUID.randomUUID(), idempotencyKey, hash, json,
+                    userId, clock.instant()));
+            } catch (DataIntegrityViolationException race) {
+                saga = sagas.findByIdempotencyKey(idempotencyKey).orElseThrow(() -> race);
+            }
         }
-        return saga;
+        if (!saga.requestHash().equals(hash)) {
+            throw new SagaConflictException("Cette Idempotency-Key a déjà servi pour une demande différente");
+        }
+        return new SagaAccepted(saga.sagaId());
     }
 
-    private record StoredSaga(String sagaId, String fingerprint) {}
+    SagaStatusResponse find(String sagaId) {
+        return sagas.findById(sagaId)
+            .map(SagaInstance::toResponse)
+            .orElseThrow(() -> new SagaNotFoundException(sagaId));
+    }
+
+    private String toJson(SagaRequest request) {
+        try {
+            return mapper.writeValueAsString(request);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("Demande non sérialisable", e);
+        }
+    }
+
+    private static String sha256(String value) {
+        try {
+            return HexFormat.of().formatHex(
+                MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
 }

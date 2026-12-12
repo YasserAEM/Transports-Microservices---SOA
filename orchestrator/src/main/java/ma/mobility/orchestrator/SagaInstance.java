@@ -1,0 +1,87 @@
+package ma.mobility.orchestrator;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
+import java.time.Instant;
+
+/**
+ * Une saga de réservation. La colonne idempotency_key est unique : c'est elle qui garantit que rejouer la même
+ * demande ne crée jamais une seconde saga, même si deux requêtes identiques arrivent en même temps.
+ * La demande d'origine est conservée telle quelle (request_json) pour pouvoir reprendre la saga après un redémarrage.
+ */
+@Entity
+@Table(name = "saga_instance",
+    uniqueConstraints = @UniqueConstraint(name = "uk_saga_idempotency_key", columnNames = "idempotency_key"))
+public class SagaInstance {
+    @Id
+    @Column(name = "saga_id", length = 64)
+    private String sagaId;
+
+    @Column(name = "idempotency_key", nullable = false, length = 128)
+    private String idempotencyKey;
+
+    @Column(name = "request_hash", nullable = false, length = 64)
+    private String requestHash;
+
+    @Column(name = "request_json", nullable = false, length = 100000)
+    private String requestJson;
+
+    @Column(name = "user_id", length = 128)
+    private String userId;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 16)
+    private SagaStatus status;
+
+    @Column(name = "dossier_id", length = 64)
+    private String dossierId;
+
+    @Column(name = "failure_reason", length = 512)
+    private String failureReason;
+
+    @Column(name = "created_at", nullable = false)
+    private Instant createdAt;
+
+    @Column(name = "updated_at", nullable = false)
+    private Instant updatedAt;
+
+    protected SagaInstance() {
+    }
+
+    SagaInstance(String sagaId, String idempotencyKey, String requestHash, String requestJson, String userId,
+                 Instant now) {
+        this.sagaId = sagaId;
+        this.idempotencyKey = idempotencyKey;
+        this.requestHash = requestHash;
+        this.requestJson = requestJson;
+        this.userId = userId;
+        this.status = SagaStatus.PENDING;
+        this.createdAt = now;
+        this.updatedAt = now;
+    }
+
+    String sagaId() {
+        return sagaId;
+    }
+
+    String requestHash() {
+        return requestHash;
+    }
+
+    String requestJson() {
+        return requestJson;
+    }
+
+    SagaStatus status() {
+        return status;
+    }
+
+    SagaStatusResponse toResponse() {
+        return new SagaStatusResponse(sagaId, status, dossierId, failureReason);
+    }
+}

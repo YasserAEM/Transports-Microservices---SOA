@@ -26,8 +26,11 @@ class SagaController {
         if (idempotencyKey == null || idempotencyKey.isBlank()) {
             throw new InvalidSagaRequestException("l'en-tête Idempotency-Key est obligatoire");
         }
+        if (idempotencyKey.length() > 128) {
+            throw new InvalidSagaRequestException("l'en-tête Idempotency-Key dépasse 128 caractères");
+        }
         validate(request);
-        SagaAccepted accepted = sagas.start(idempotencyKey, request);
+        SagaAccepted accepted = sagas.start(idempotencyKey, userId, request);
         return ResponseEntity.accepted()
             .location(URI.create("/v1/sagas/" + accepted.sagaId()))
             .body(accepted);

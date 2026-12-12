@@ -1,6 +1,7 @@
 package ma.mobility.orchestrator;
 
 import ma.mobility.canonical.ErrorResponse;
+import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -25,6 +26,12 @@ class OrchestratorExceptionHandler {
     @ResponseStatus(HttpStatus.CONFLICT)
     ErrorResponse conflict(SagaConflictException exception) {
         return new ErrorResponse("IDEMPOTENCY_CONFLICT", exception.getMessage());
+    }
+
+    @ExceptionHandler(DataAccessException.class)
+    @ResponseStatus(HttpStatus.SERVICE_UNAVAILABLE)
+    ErrorResponse databaseUnavailable() {
+        return new ErrorResponse("ORCHESTRATOR_UNAVAILABLE", "Base de l'orchestrateur indisponible");
     }
 
     @ExceptionHandler(SagaNotFoundException.class)

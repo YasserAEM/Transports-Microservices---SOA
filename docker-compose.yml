@@ -182,6 +182,7 @@ services:
     environment:
       <<: *otel
       OTEL_SERVICE_NAME: orchestrator
+      SPRING_DATASOURCE_URL: "jdbc:h2:file:/data/orchestrator;WRITE_DELAY=0"
       SPRING_RABBITMQ_HOST: rabbitmq
     depends_on:
       rabbitmq:

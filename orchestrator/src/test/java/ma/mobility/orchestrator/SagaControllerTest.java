@@ -2,6 +2,7 @@ package ma.mobility.orchestrator;
 
 import static org.hamcrest.Matchers.startsWith;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -9,6 +10,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.jayway.jsonpath.JsonPath;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -17,7 +26,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
-@SpringBootTest
+@SpringBootTest(properties = "spring.datasource.url=jdbc:h2:mem:orchestrator-controller")
 @AutoConfigureMockMvc
 class SagaControllerTest {
     private static final String BODY =
@@ -27,6 +36,9 @@ class SagaControllerTest {
 
     @Autowired
     private MockMvc mvc;
+
+    @Autowired
+    private SagaRepository repository;
 
     private MockHttpServletRequestBuilder start(String key, String body) {
         MockHttpServletRequestBuilder request = post("/v1/sagas")
@@ -103,5 +115,40 @@ class SagaControllerTest {
         mvc.perform(get("/v1/sagas/saga-inconnue"))
             .andExpect(status().isNotFound())
             .andExpect(jsonPath("$.code").value("NOT_FOUND"));
+    }
+
+    @Test
+    void aSagaIsPersistedWithItsOriginalRequest() throws Exception {
+        String sagaId = sagaIdOf("key-persist", BODY);
+        SagaInstance saved = repository.findById(sagaId).orElseThrow();
+        assertEquals(SagaStatus.PENDING, saved.status());
+        assertTrue(saved.requestJson().contains("RAIL:T1"));
+        assertEquals(sagaId, repository.findByIdempotencyKey("key-persist").orElseThrow().sagaId());
+    }
+
+    @Test
+    void tooLongKeyIsRejected() throws Exception {
+        mvc.perform(start("k".repeat(129), BODY))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+    }
+
+    @Test
+    void parallelRequestsWithTheSameKeyCreateOneSaga() throws Exception {
+        ExecutorService pool = Executors.newFixedThreadPool(8);
+        try {
+            List<Future<String>> results = new ArrayList<>();
+            for (int i = 0; i < 8; i++) {
+                Callable<String> call = () -> sagaIdOf("key-parallel", BODY);
+                results.add(pool.submit(call));
+            }
+            Set<String> ids = new HashSet<>();
+            for (Future<String> result : results) {
+                ids.add(result.get());
+            }
+            assertEquals(1, ids.size());
+        } finally {
+            pool.shutdown();
+        }
     }
 }

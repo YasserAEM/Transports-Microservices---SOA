@@ -4,8 +4,8 @@ Orchestrateur de saga de réservation multimodale (phase C). Contrat d'entrée :
 
 | Étape | État |
 |---|---|
-| 3. Squelette : `POST /v1/sagas` (202, idempotent), `GET /v1/sagas/{id}` | fait, sagas en mémoire |
-| 4. Persistance JPA, reprise au démarrage | à faire |
+| 3. Squelette : `POST /v1/sagas` (202, idempotent), `GET /v1/sagas/{id}` | fait |
+| 4. Persistance JPA (H2 fichier), idempotence sous concurrence | fait ; la reprise des sagas inachevées au démarrage s'ajoute à l'étape 5 |
 | 5. Chemin nominal : devis, holds, confirms, dossier | à faire |
 | 6. Événements (outbox) | à faire |
 | 7. Compensation | à faire |
