@@ -18,6 +18,9 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import ma.mobility.events.EventCodec;
+import ma.mobility.events.SagaEvent;
+import ma.mobility.events.SagaStarted;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -27,7 +30,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 @SpringBootTest(properties = {"spring.datasource.url=jdbc:h2:mem:orchestrator-controller",
-    "orchestrator.runner.enabled=false"})
+    "orchestrator.runner.enabled=false", "orchestrator.outbox.relay-enabled=false"})
 @AutoConfigureMockMvc
 class SagaControllerTest {
     private static final String BODY =
@@ -40,6 +43,9 @@ class SagaControllerTest {
 
     @Autowired
     private SagaRepository repository;
+
+    @Autowired
+    private OutboxRepository outbox;
 
     private MockHttpServletRequestBuilder start(String key, String body) {
         MockHttpServletRequestBuilder request = post("/v1/sagas")
@@ -151,5 +157,20 @@ class SagaControllerTest {
         } finally {
             pool.shutdown();
         }
+    }
+
+    @Test
+    void startingASagaRecordsOneSagaStartedEvent() throws Exception {
+        String sagaId = sagaIdOf("key-event", BODY);
+        sagaIdOf("key-event", BODY);
+
+        List<SagaEvent> events = outbox.findAll().stream()
+            .map(stored -> EventCodec.fromJson(stored.payload()))
+            .filter(event -> event.sagaId().equals(sagaId))
+            .toList();
+
+        assertEquals(1, events.size());
+        SagaStarted started = (SagaStarted) events.get(0);
+        assertEquals(List.of("RAIL:T1"), started.offerIds());
     }
 }

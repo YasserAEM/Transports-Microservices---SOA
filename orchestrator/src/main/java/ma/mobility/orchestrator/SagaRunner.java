@@ -14,6 +14,9 @@ import java.util.concurrent.ExecutorService;
 import java.util.function.Supplier;
 import ma.mobility.canonical.Offer;
 import ma.mobility.canonical.TransportMode;
+import ma.mobility.events.SagaEvent;
+import ma.mobility.events.StepCompleted;
+import ma.mobility.events.StepFailed;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -34,6 +37,7 @@ class SagaRunner {
 
     private final SagaRepository sagas;
     private final SagaStepRepository steps;
+    private final SagaJournal journal;
     private final ProviderGateway providers;
     private final PricingGateway pricing;
     private final BookingGateway booking;
@@ -43,11 +47,12 @@ class SagaRunner {
     private final boolean enabled;
     private final Set<String> running = ConcurrentHashMap.newKeySet();
 
-    SagaRunner(SagaRepository sagas, SagaStepRepository steps, ProviderGateway providers, PricingGateway pricing,
-               BookingGateway booking, ObjectMapper mapper, ExecutorService sagaExecutor, Clock clock,
+    SagaRunner(SagaRepository sagas, SagaStepRepository steps, SagaJournal journal, ProviderGateway providers,
+               PricingGateway pricing, BookingGateway booking, ObjectMapper mapper, ExecutorService sagaExecutor, Clock clock,
                @Value("${orchestrator.runner.enabled:true}") boolean enabled) {
         this.sagas = sagas;
         this.steps = steps;
+        this.journal = journal;
         this.providers = providers;
         this.pricing = pricing;
         this.booking = booking;
@@ -106,19 +111,19 @@ class SagaRunner {
                 quoteLines.add(new QuoteLine(offer.offerId(), offer.mode(), offer.priceMinor(),
                     quantity(offer.mode(), passengers)));
             }
-            long total = Long.parseLong(step(sagaId, "QUOTE", null,
+            long total = Long.parseLong(step(sagaId, "QUOTE", null, null,
                 () -> String.valueOf(pricing.quoteTotalMinor(quoteLines))));
 
             Map<String, String> holds = new LinkedHashMap<>();
             for (Offer offer : offers) {
-                holds.put(offer.offerId(), step(sagaId, "HOLD:" + offer.offerId(), offer.mode(),
+                holds.put(offer.offerId(), step(sagaId, "HOLD:" + offer.offerId(), offer.mode(), "HOLD",
                     () -> providers.hold(offer.mode(), offer.offerId(), quantity(offer.mode(), passengers),
                         sagaId + ":HOLD:" + offer.offerId())));
             }
 
             Map<String, String> bookings = new LinkedHashMap<>();
             for (Offer offer : offers) {
-                bookings.put(offer.offerId(), step(sagaId, "CONFIRM:" + offer.offerId(), offer.mode(),
+                bookings.put(offer.offerId(), step(sagaId, "CONFIRM:" + offer.offerId(), offer.mode(), "CONFIRM",
                     () -> providers.confirm(offer.mode(), holds.get(offer.offerId()),
                         sagaId + ":CONFIRM:" + offer.offerId())));
             }
@@ -127,7 +132,7 @@ class SagaRunner {
             for (Offer offer : offers) {
                 lines.add(new DossierLineView(offer.mode(), holds.get(offer.offerId()), bookings.get(offer.offerId())));
             }
-            String dossierId = step(sagaId, "DOSSIER", null, () -> booking.createDossier(sagaId, total, lines));
+            String dossierId = step(sagaId, "DOSSIER", null, null, () -> booking.createDossier(sagaId, total, lines));
 
             saga.markConfirmed(dossierId, clock.instant());
             sagas.save(saga);
@@ -171,8 +176,12 @@ class SagaRunner {
         return mode == TransportMode.CAR ? 1 : passengers;
     }
 
-    /** Exécute une étape : déjà DONE, on renvoie sa référence ; sinon écrite STARTED, appelée, puis DONE ou FAILED. */
-    private String step(String sagaId, String name, TransportMode mode, Supplier<String> action) {
+    /**
+     * Exécute une étape : déjà DONE, on renvoie sa référence ; sinon écrite STARTED, appelée, puis DONE ou FAILED.
+     * {@code eventStep} (HOLD ou CONFIRM) déclenche l'événement StepCompleted / StepFailed, écrit dans la même
+     * transaction que l'issue de l'étape ; null pour les étapes sans fournisseur (devis, dossier).
+     */
+    private String step(String sagaId, String name, TransportMode mode, String eventStep, Supplier<String> action) {
         SagaStep step = steps.findBySagaIdAndStepName(sagaId, name).orElse(null);
         if (step != null && step.status() == SagaStepStatus.DONE) {
             return step.reference();
@@ -184,13 +193,25 @@ class SagaRunner {
         steps.saveAndFlush(step);
         try {
             String reference = action.get();
-            step.done(reference, clock.instant());
-            steps.save(step);
+            SagaEvent event = eventStep == null ? null
+                : StepCompleted.of(sagaId, Tracing.currentTraceId(), eventStep, mode, reference);
+            journal.stepDone(step, reference, clock.instant(), event);
             return reference;
+        } catch (UpstreamException | SagaAbortException e) {
+            journal.stepFailed(step, e.getMessage(), clock.instant(), failedEvent(sagaId, eventStep, mode, e));
+            throw e;
         } catch (RuntimeException e) {
-            step.fail(e.getMessage(), clock.instant());
-            steps.save(step);
+            journal.stepFailed(step, e.toString(), clock.instant(), failedEvent(sagaId, eventStep, mode, e));
             throw e;
         }
+    }
+
+    private static SagaEvent failedEvent(String sagaId, String eventStep, TransportMode mode, RuntimeException e) {
+        if (eventStep == null) {
+            return null;
+        }
+        String reason = e.getMessage() == null || e.getMessage().isBlank() ? e.toString() : e.getMessage();
+        reason = reason.substring(0, Math.min(reason.length(), 200));
+        return StepFailed.of(sagaId, Tracing.currentTraceId(), eventStep, mode, reason);
     }
 }

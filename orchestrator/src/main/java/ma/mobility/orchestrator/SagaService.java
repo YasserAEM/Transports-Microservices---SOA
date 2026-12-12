@@ -21,12 +21,14 @@ class SagaService {
     private final ObjectMapper mapper;
     private final Clock clock;
     private final SagaRunner runner;
+    private final SagaCreator creator;
 
-    SagaService(SagaRepository sagas, ObjectMapper mapper, Clock clock, SagaRunner runner) {
+    SagaService(SagaRepository sagas, ObjectMapper mapper, Clock clock, SagaRunner runner, SagaCreator creator) {
         this.sagas = sagas;
         this.mapper = mapper;
         this.clock = clock;
         this.runner = runner;
+        this.creator = creator;
     }
 
     SagaAccepted start(String idempotencyKey, String userId, SagaRequest request) {
@@ -36,8 +38,8 @@ class SagaService {
         boolean created = false;
         if (saga == null) {
             try {
-                saga = sagas.saveAndFlush(new SagaInstance("saga-" + UUID.randomUUID(), idempotencyKey, hash, json,
-                    userId, clock.instant()));
+                saga = creator.create(new SagaInstance("saga-" + UUID.randomUUID(), idempotencyKey, hash, json,
+                    userId, clock.instant()), request.offerIds());
                 created = true;
             } catch (DataIntegrityViolationException race) {
                 saga = sagas.findByIdempotencyKey(idempotencyKey).orElseThrow(() -> race);

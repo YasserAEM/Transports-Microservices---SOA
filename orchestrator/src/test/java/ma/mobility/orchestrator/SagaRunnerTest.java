@@ -10,6 +10,10 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import ma.mobility.canonical.Offer;
 import ma.mobility.canonical.TransportMode;
+import ma.mobility.events.EventCodec;
+import ma.mobility.events.SagaEvent;
+import ma.mobility.events.StepCompleted;
+import ma.mobility.events.StepFailed;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -19,7 +23,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 
 @SpringBootTest(properties = {"spring.datasource.url=jdbc:h2:mem:orchestrator-runner",
-    "orchestrator.runner.enabled=false"})
+    "orchestrator.runner.enabled=false", "orchestrator.outbox.relay-enabled=false"})
 class SagaRunnerTest {
     private static final Offer RAIL = offer("RAIL:T1", TransportMode.RAIL, 5000);
     private static final Offer AIR = offer("AIR:F1", TransportMode.AIR, 120000);
@@ -96,6 +100,9 @@ class SagaRunnerTest {
     private SagaStepRepository steps;
 
     @Autowired
+    private OutboxRepository outbox;
+
+    @Autowired
     private FakeUpstreams fake;
 
     @Autowired
@@ -118,6 +125,13 @@ class SagaRunnerTest {
         sagas.save(new SagaInstance(sagaId, "key-" + sagaId, "hash", mapper.writeValueAsString(request), "user",
             Instant.now()));
         return sagaId;
+    }
+
+    private List<SagaEvent> eventsOf(String sagaId) {
+        return outbox.findAll().stream()
+            .map(stored -> EventCodec.fromJson(stored.payload()))
+            .filter(event -> event.sagaId().equals(sagaId))
+            .toList();
     }
 
     private SagaStatusResponse status(String sagaId) {
@@ -145,6 +159,11 @@ class SagaRunnerTest {
         List<SagaStep> saved = steps.findBySagaIdOrderByStartedAtAsc(id);
         assertEquals(8, saved.size());
         assertTrue(saved.stream().allMatch(step -> step.status() == SagaStepStatus.DONE));
+        List<SagaEvent> events = eventsOf(id);
+        assertEquals(6, events.size());
+        assertTrue(events.stream().allMatch(event -> event instanceof StepCompleted));
+        assertEquals(3, events.stream().filter(e -> ((StepCompleted) e).step().equals("HOLD")).count());
+        assertEquals(3, events.stream().filter(e -> ((StepCompleted) e).step().equals("CONFIRM")).count());
     }
 
     @Test
@@ -171,6 +190,11 @@ class SagaRunnerTest {
         assertEquals(0, fake.count("confirm"));
         SagaStep failed = steps.findBySagaIdAndStepName(id, "HOLD:AIR:F1").orElseThrow();
         assertEquals(SagaStepStatus.FAILED, failed.status());
+        List<SagaEvent> events = eventsOf(id);
+        assertEquals(2, events.size());
+        assertTrue(events.stream().anyMatch(e -> e instanceof StepCompleted c && c.mode() == TransportMode.RAIL));
+        assertTrue(events.stream().anyMatch(e -> e instanceof StepFailed f && f.mode() == TransportMode.AIR
+            && f.reason().contains("NOT_AVAILABLE")));
     }
 
     @Test
