@@ -134,7 +134,7 @@ Tous les appels passent par la gateway (`http://localhost:8088`), sauf mention c
 | rail-bridge, air-bridge | http://localhost:8082, http://localhost:8083 | Provider v1 pour le rail et l'air |
 | RabbitMQ | http://localhost:15672 | exchange `mobility.events` (utilisateur `mobility`, mot de passe `mobility`) |
 | Jaeger | http://localhost:16686 | traces de bout en bout |
-| orchestrateur | http://localhost:8089 (réservé) | saga de réservation, **phase C** |
+| orchestrateur | http://localhost:8089 | saga de réservation : hold, confirm, compensation, reprises, circuit breaker (phase C) |
 
 **Recette complète**
 
@@ -146,7 +146,7 @@ TOKEN=$(curl -s -X POST localhost:8088/v1/auth/token -H 'Content-Type: applicati
 curl -s -G localhost:8088/v1/search -H "Authorization: Bearer $TOKEN" \
   --data-urlencode origin=Casablanca --data-urlencode destination=Rabat --data-urlencode date=2026-11-15
 
-# 2. Réservation : relayée à l'orchestrateur (502 tant qu'il n'est pas dans le compose, 202 ensuite)
+# 2. Réservation : relayée à l'orchestrateur (202, la saga s'exécute en arrière-plan)
 curl -s -i -X POST localhost:8088/v1/bookings -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' -H 'Idempotency-Key: recette-1' \
   -d '{"offerIds":["CAR:V1"],"passengers":[{"firstName":"Ada","lastName":"Lovelace"}]}'
@@ -165,7 +165,11 @@ bash demo/trace-demo.sh
 | `docker compose up --build -d` | démarre toute la pile |
 | `docker compose ps` | état des services |
 | `bash verify.sh` | quatre contrôles des partenaires (phase A) |
-| `bash demo/verify-phase-b.sh` | vérification de bout en bout de la phase B |
+| `bash demo/verify-phase-b.sh` | vérification de bout en bout de la phase B (la section 3 attend 502 : relancer avec l'orchestrateur arrêté) |
+| `bash demo/verify-phase-c.sh` | recette de la phase C : trois scénarios de saga et événements |
+| `bash demo/saga-nominal.sh` | S1 : train, voiture et avion confirmés |
+| `bash demo/saga-echec.sh` | S2 : vol complet, voiture annulée |
+| `bash demo/saga-echec-force.sh` | S3 : échec forcé après confirmation du train, annulation rejouée |
 | `bash demo/gateway-demo.sh` | refus sans jeton, jeton, devis relayé |
 | `bash demo/search-demo.sh [origine] [destination] [date]` | recherche multimodale lisible |
 | `bash demo/booking-relay-demo.sh` | validation et relais de la réservation |
@@ -173,12 +177,7 @@ bash demo/trace-demo.sh
 | `bash demo/trace-demo.sh` | trace de recherche dans Jaeger |
 | `docker compose down -v` | arrête tout et supprime les volumes |
 
-**Brancher l'orchestrateur (phase C).** Ajouter son service au compose sur le réseau par défaut, avec le nom
-`orchestrator` et le port 8080 (adresse déjà attendue par la gateway, `GATEWAY_UPSTREAMS_ORCHESTRATOR`), implémenter
-`POST /v1/sagas` et `GET /v1/sagas/{id}` selon [`docs/api/saga-v1.yaml`](docs/api/saga-v1.yaml), puis publier ses
-événements sur l'exchange `mobility.events` avec le format de [`integration/events`](integration/events/README.md).
-Passation complète : [phase-b-handover.md](docs/phase-b-handover.md). Chaque service a son README
-(`services/*/README.md`, `gateway/README.md`).
+**Phase C.** L'orchestrateur (`orchestrator/`) implémente [`docs/api/saga-v1.yaml`](docs/api/saga-v1.yaml). Rapport : [rapport-phase-c.md](docs/rapport-phase-c.md) ; décisions : [ADR 007](docs/adr/007-orchestration-vs-choregraphie.md) et [ADR 008](docs/adr/008-tracage-et-resilience.md). Le profil Spring `demo` est actif par défaut dans le compose (`ORCHESTRATOR_PROFILES=default` pour le désactiver) ; il autorise l'en-tête `X-Demo-Fail-At`. Le stock de démonstration est petit : `docker compose down -v` le réinitialise. Passation précédente : [phase-b-handover.md](docs/phase-b-handover.md). Chaque service a son README (`services/*/README.md`, `gateway/README.md`, `orchestrator/README.md`).
 
 <p align="right">(<a href="#haut">retour en haut</a>)</p>
 
@@ -189,6 +188,7 @@ Passation complète : [phase-b-handover.md](docs/phase-b-handover.md). Chaque se
 | Dossier | Contenu |
 |---|---|
 | `gateway/` | point d'entrée unique : JWT, relais, recherche agrégée, réservation |
+| `orchestrator/` | saga de réservation : exécution, compensation, reprises, circuit breaker, événements (phase C) |
 | `services/` | carsharing, pricing, booking et notification |
 | `integration/canonical-model/` | DTO et interface Java du fournisseur |
 | `integration/bridge-idempotency/` | journal des holds et confirmations (JPA, H2) |
@@ -209,7 +209,8 @@ Passation complète : [phase-b-handover.md](docs/phase-b-handover.md). Chaque se
 - [x] Gateway, authentification JWT et recherche agrégée avec résultat partiel
 - [x] Contrat d'entrée de la saga et traçage de bout en bout
 - [x] Tests, vérification de bout en bout, ADR 004 à 006 et rapport
-- [ ] **Phase C** : orchestrateur de saga, compensation et reprise
+- [x] **Phase C** : orchestrateur de saga, compensation, reprises bornées et circuit breaker
+- [x] ADR 007 et 008, rapport de la phase C, recette `verify-phase-c.sh`
 - [ ] Recette finale sur un clone neuf
 
 <a id="limites"></a>
@@ -220,7 +221,10 @@ Passation complète : [phase-b-handover.md](docs/phase-b-handover.md). Chaque se
 - Bases H2 en fichier, une par service : suffisant pour la démonstration, pas pour une charge réelle.
 - Aucun trajet de démonstration n'a les trois modes à la fois.
 - Les partenaires gardent leur stock en mémoire : un redémarrage peut les désynchroniser de leur journal.
-- Un résultat `OUTCOME_UNCERTAIN` d'un bridge demande un rapprochement manuel.
+- Un résultat `OUTCOME_UNCERTAIN` d'un bridge, ou un hold resté sans réponse, demande un rapprochement manuel : l'orchestrateur le signale (`FAILED`) mais ne le résout pas.
+- L'orchestrateur est une instance unique ; son état est un fichier H2.
+- Le stock de démonstration est petit (5 voitures Casablanca-Rabat, 3 places Casablanca-Madrid) : réinitialiser avec `docker compose down -v`.
+- Les scripts `saga-*.sh` envoient les offres directement à l'orchestrateur ; par la gateway, la réservation exige que la gateway joigne le champ `offers` (ADR 007).
 
 <a id="equipe"></a>
 

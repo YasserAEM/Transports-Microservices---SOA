@@ -13,3 +13,4 @@
 !services/booking-service/pom.xml
 !services/notification-service/pom.xml
 !gateway/pom.xml
+!orchestrator/pom.xml
