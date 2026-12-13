@@ -226,7 +226,7 @@ class SagaRunner {
             for (String offerId : offerIds) {
                 SagaStep hold = steps.findBySagaIdAndStepName(sagaId, "HOLD:" + offerId).orElse(null);
                 SagaStep confirm = steps.findBySagaIdAndStepName(sagaId, "CONFIRM:" + offerId).orElse(null);
-                if (hold != null && hold.status() == SagaStepStatus.FAILED && !"NOT_AVAILABLE".equals(hold.errorCode())) {
+                if (hold != null && hold.status() == SagaStepStatus.FAILED && !isDefinitelyNotApplied(hold.errorCode())) {
                     uncertain.add(offerId);
                 }
                 String holdId = isDone(hold) ? hold.reference() : null;
@@ -274,6 +274,11 @@ class SagaRunner {
         } catch (CompensationImpossible e) {
             fail(saga, saga.failureReason() + " ; annulation impossible : " + e.getMessage());
         }
+    }
+
+    /** Refus métier, ou appel jamais parti (circuit ouvert) : le partenaire n'a rien appliqué. Tout le reste est incertain. */
+    private static boolean isDefinitelyNotApplied(String errorCode) {
+        return "NOT_AVAILABLE".equals(errorCode) || "CIRCUIT_OPEN".equals(errorCode);
     }
 
     private static boolean isDone(SagaStep step) {

@@ -11,5 +11,6 @@ Orchestrateur de saga de réservation multimodale (phase C). Contrat d'entrée :
 | 7. Compensation : annulation en ordre inverse, reprises, dossier CANCELLED | fait |
 | 8. Échec forcé de démonstration (`X-Demo-Fail-At`, profil `demo`) | fait |
 | 9. Résilience : reprises bornées par classe d'erreur, circuit breaker par service | fait |
+| 10. Finalisation : ADR 007 et 008, rapport, `demo/verify-phase-c.sh` | fait |
 
 Port hôte 8089, adresse Docker `http://orchestrator:8080`.

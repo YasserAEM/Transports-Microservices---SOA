@@ -77,7 +77,7 @@ class SagaRunnerTest {
             }
             if (mode.name().equals(failHoldFor)) {
                 int httpStatus = switch (holdFailureCode) {
-                    case "UNREACHABLE" -> 0;
+                    case "UNREACHABLE", "CIRCUIT_OPEN" -> 0;
                     case "OUTCOME_UNCERTAIN" -> 503;
                     default -> 409;
                 };
@@ -462,5 +462,17 @@ class SagaRunnerTest {
             new UpstreamException("AIR", "hold", 503, "PROVIDER_UNAVAILABLE", null)));
         org.junit.jupiter.api.Assertions.assertFalse(SagaRunner.isRetryable(
             new UpstreamException("PRICING", "quote", 400, "INVALID_REQUEST", null)));
+    }
+
+    @Test
+    void anOpenCircuitIsNotAnUncertainOutcome() throws Exception {
+        fake.failHoldFor = "AIR";
+        fake.holdFailureCode = "CIRCUIT_OPEN";
+        String id = newSaga("saga-circuit-open", List.of("RAIL:T1", "AIR:F1"), List.of(RAIL, AIR), 1);
+
+        runner.run(id);
+
+        assertEquals(SagaStatus.COMPENSATED, status(id).status());
+        assertEquals(1, fake.count("cancel RAIL"));
     }
 }
